@@ -86,8 +86,46 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
         });
       } catch (error) {
         // Internal duplicate detection is preserved; externally the response is identical to a
-        // newly accepted registration so account existence is not disclosed.
+        // newly accepted registration so account existence is not disclosed. Only pending,
+        // unverified accounts are eligible; active and suspended accounts are never modified.
         if (error instanceof AppError && error.code === 'EMAIL_ALREADY_EXISTS') {
+          const recoveryTarget = await userRepository.findPendingVerificationRecoveryTargetByEmail(
+            input.email
+          );
+
+          if (!recoveryTarget) {
+            return { status: 'accepted' };
+          }
+
+          try {
+            // Send before storing the replacement so a failed delivery leaves the previously
+            // delivered token untouched and usable. A failed request never writes token state and
+            // therefore cannot overwrite or restore over a newer successful rotation.
+            await dependencies.emailSender.sendVerificationEmail({
+              to: recoveryTarget.email,
+              firstName: recoveryTarget.firstName,
+              verificationToken
+            });
+          } catch (deliveryError) {
+            logger.error(
+              { userId: recoveryTarget.userId.toString(), errorCode: errorCodeOf(deliveryError) },
+              'Verification email recovery delivery failed; pending account remains eligible for retry'
+            );
+
+            return { status: 'accepted' };
+          }
+
+          // Persist the replacement only after its email was delivered. The conditional update
+          // still requires a pending, unverified account, so concurrent verification or suspension
+          // prevents token writes. Concurrent successful recoveries each write only a delivered
+          // token; the last completed update is current and invalidates earlier tokens per the
+          // single-token policy.
+          await userRepository.rotatePendingVerificationTokenByEmail(
+            recoveryTarget.email,
+            verificationTokenHash,
+            emailVerificationExpiresAt
+          );
+
           return { status: 'accepted' };
         }
         throw error;
@@ -103,20 +141,32 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
         // Recovery uses the existing compensating delete because no configured retry worker exists.
         // The failure is logged internally and the caller receives the same neutral response as a
         // successful or duplicate registration, so delivery outcome and account existence are not exposed.
+        const errorCode = errorCodeOf(error);
+        const userId = user._id.toString();
+
         try {
-          await userRepository.deletePendingUnverifiedUser(user._id, verificationTokenHash);
+          const deleted = await userRepository.deletePendingUnverifiedUser(user._id, verificationTokenHash);
+          if (deleted) {
+            logger.error(
+              { userId, errorCode },
+              'Verification email delivery failed; pending registration rolled back'
+            );
+          } else {
+            logger.error(
+              { userId, errorCode },
+              'Verification email delivery failed; pending registration cleanup returned false'
+            );
+          }
         } catch (cleanupError) {
           logger.error(
-            { userId: user._id.toString(), errorName: cleanupError instanceof Error ? cleanupError.name : 'UnknownError' },
-            'Failed to roll back pending registration after email delivery failure'
+            {
+              userId,
+              errorCode,
+              errorName: cleanupError instanceof Error ? cleanupError.name : 'UnknownError'
+            },
+            'Verification email delivery failed; pending registration cleanup threw an error'
           );
         }
-
-        const errorCode = errorCodeOf(error);
-        logger.error(
-          { userId: user._id.toString(), errorCode },
-          'Verification email delivery failed; pending registration rolled back'
-        );
 
         return { status: 'accepted' };
       }

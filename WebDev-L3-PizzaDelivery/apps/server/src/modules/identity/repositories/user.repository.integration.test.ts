@@ -104,6 +104,8 @@ describe('User persistence', () => {
         'existsByEmail',
         'updateLastLogin',
         'verifyEmailByTokenHash',
+        'findPendingVerificationRecoveryTargetByEmail',
+        'rotatePendingVerificationTokenByEmail',
         'deletePendingUnverifiedUser'
       ])
     );
@@ -242,6 +244,115 @@ describe('User persistence', () => {
 
     expect(results.filter((result) => result !== null)).toHaveLength(1);
     expect(await UserModel.countDocuments({ status: 'active', emailVerified: true })).toBe(1);
+  });
+
+  it('looks up recovery targets and rotates verification credentials only for a pending unverified account', async () => {
+    const originalExpiry = new Date(Date.now() + 60_000);
+    const pending = await userRepository.createCustomer(
+      validCustomerInput({
+        email: '  Pending@Example.COM ',
+        emailVerificationTokenHash: 'old-pending-hash',
+        emailVerificationExpiresAt: originalExpiry,
+        preferredLanguage: 'ar',
+        preferredTheme: 'dark'
+      })
+    );
+    const nextExpiry = new Date(Date.now() + 120_000);
+
+    expect(await userRepository.findPendingVerificationRecoveryTargetByEmail(' PENDING@example.com ')).toEqual({
+      userId: pending._id,
+      email: 'pending@example.com',
+      firstName: 'Sara'
+    });
+    expect(await userRepository.findPendingVerificationRecoveryTargetByEmail('missing@example.com')).toBeNull();
+
+    const target = await userRepository.rotatePendingVerificationTokenByEmail(
+      ' PENDING@example.com ',
+      'new-pending-hash',
+      nextExpiry
+    );
+
+    expect(target).toEqual({
+      userId: pending._id,
+      email: 'pending@example.com',
+      firstName: 'Sara'
+    });
+    const rawPending = await UserModel.collection.findOne({ _id: pending._id });
+    expect(rawPending?.emailVerificationTokenHash).toBe('new-pending-hash');
+    expect(rawPending?.emailVerificationExpiresAt).toEqual(nextExpiry);
+    expect(rawPending?.passwordHash).toBe('$argon2id$test-hash');
+    expect(rawPending?.firstName).toBe('Sara');
+    expect(rawPending?.lastName).toBe('Ali');
+    expect(rawPending?.status).toBe('pending');
+    expect(rawPending?.emailVerified).toBe(false);
+    expect(rawPending?.preferredLanguage).toBe('ar');
+    expect(rawPending?.preferredTheme).toBe('dark');
+
+    const active = await userRepository.createCustomer(
+      validCustomerInput({
+        email: 'active@example.com',
+        emailVerificationTokenHash: 'active-hash',
+        emailVerificationExpiresAt: originalExpiry
+      })
+    );
+    await UserModel.collection.updateOne({ _id: active._id }, { $set: { status: 'active', emailVerified: true } });
+
+    expect(await userRepository.findPendingVerificationRecoveryTargetByEmail('active@example.com')).toBeNull();
+    expect(
+      await userRepository.rotatePendingVerificationTokenByEmail('active@example.com', 'blocked-active-hash', nextExpiry)
+    ).toBeNull();
+    const rawActive = await UserModel.collection.findOne({ _id: active._id });
+    expect(rawActive?.emailVerificationTokenHash).toBe('active-hash');
+    expect(rawActive?.emailVerificationExpiresAt).toEqual(originalExpiry);
+
+    const suspended = await userRepository.createCustomer(
+      validCustomerInput({
+        email: 'suspended@example.com',
+        emailVerificationTokenHash: 'suspended-hash',
+        emailVerificationExpiresAt: originalExpiry
+      })
+    );
+    await UserModel.collection.updateOne({ _id: suspended._id }, { $set: { status: 'suspended' } });
+
+    expect(await userRepository.findPendingVerificationRecoveryTargetByEmail('suspended@example.com')).toBeNull();
+    expect(
+      await userRepository.rotatePendingVerificationTokenByEmail(
+        'suspended@example.com',
+        'blocked-suspended-hash',
+        nextExpiry
+      )
+    ).toBeNull();
+    const rawSuspended = await UserModel.collection.findOne({ _id: suspended._id });
+    expect(rawSuspended?.emailVerificationTokenHash).toBe('suspended-hash');
+    expect(rawSuspended?.emailVerificationExpiresAt).toEqual(originalExpiry);
+  });
+
+  it('keeps a single current token hash across concurrent rotations', async () => {
+    const pending = await userRepository.createCustomer(
+      validCustomerInput({
+        email: 'concurrent-rotation@example.com',
+        emailVerificationTokenHash: 'initial-rotation-hash',
+        emailVerificationExpiresAt: new Date(Date.now() + 60_000)
+      })
+    );
+    const expiry = new Date(Date.now() + 120_000);
+    const candidateHashes = Array.from({ length: 5 }, (_, index) => `rotated-hash-${index + 1}`);
+
+    const results = await Promise.all(
+      candidateHashes.map((hash) =>
+        userRepository.rotatePendingVerificationTokenByEmail('concurrent-rotation@example.com', hash, expiry)
+      )
+    );
+
+    expect(results.every((result) => result?.userId.equals(pending._id))).toBe(true);
+    const raw = await UserModel.collection.findOne({ _id: pending._id });
+    expect(candidateHashes).toContain(raw?.emailVerificationTokenHash);
+    expect(raw?.emailVerificationTokenHash).not.toBe('initial-rotation-hash');
+    expect(raw?.emailVerificationExpiresAt).toEqual(expiry);
+
+    const finalHash = raw!.emailVerificationTokenHash as string;
+    expect(await userRepository.verifyEmailByTokenHash('initial-rotation-hash', new Date())).toBeNull();
+    expect(await userRepository.verifyEmailByTokenHash(finalHash, new Date())).not.toBeNull();
   });
 
   it('deletes only the matching pending unverified registration during rollback', async () => {
