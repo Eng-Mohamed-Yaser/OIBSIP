@@ -27,6 +27,9 @@ export function createApp(dependencies: AppDependencies = {}) {
     });
 
   app.disable('x-powered-by');
+  // Trust forwarded client addresses only when explicitly configured for the deployment proxy
+  // topology. This affects rate-limit keys, session IP metadata, and request logging.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS > 0 ? env.TRUST_PROXY_HOPS : false);
   app.use(helmet());
   app.use(cors({
     origin(origin, callback) {

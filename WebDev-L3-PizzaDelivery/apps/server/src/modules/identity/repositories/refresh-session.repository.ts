@@ -177,12 +177,17 @@ export async function revokeFamily(
 
 export async function touchLastUsed(
   sessionId: string | Types.ObjectId,
-  lastUsedAt: Date = new Date()
+  lastUsedAt: Date = new Date(),
+  options: WriteOptions = {}
 ): Promise<RefreshSessionDocument | null> {
   if (typeof sessionId === 'string' && !isObjectIdString(sessionId)) return null;
   return RefreshSessionModel.findByIdAndUpdate(
     sessionId,
     { $set: { lastUsedAt } },
-    { returnDocument: 'after', runValidators: true }
+    {
+      returnDocument: 'after',
+      runValidators: true,
+      ...(options.session ? { session: options.session } : {})
+    }
   ).exec();
 }

@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { env } from '../../../config/env.js';
 import { logger } from '../../../config/logger.js';
 import { AppError } from '../../../shared/errors/app-error.js';
@@ -12,7 +12,8 @@ import {
   generateSessionFamilyId,
   hashRefreshToken,
   refreshTokenTtlMs,
-  signAccessToken
+  signAccessToken,
+  verifyAccessToken
 } from '../security/tokens.js';
 import {
   generateVerificationToken,
@@ -59,6 +60,26 @@ export interface RefreshInput {
 
 export interface LogoutInput {
   refreshToken?: string | undefined;
+  accessToken?: string | undefined;
+}
+
+const USER_AGENT_MAX_LENGTH = 512;
+const IP_ADDRESS_MAX_LENGTH = 64;
+
+function truncateMetadata(value: string | undefined, maxLength: number): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  if (normalized.length === 0) return undefined;
+  return normalized.slice(0, maxLength);
+}
+
+// Internal marker used to abort the rotation transaction when the presented session was
+// consumed or revoked concurrently. It must never escape the service.
+class RefreshConsumeConflictError extends Error {
+  constructor() {
+    super('Refresh session could not be consumed');
+    this.name = 'RefreshConsumeConflictError';
+  }
 }
 
 export interface IssuedTokens {
@@ -193,11 +214,30 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
           // prevents token writes. Concurrent successful recoveries each write only a delivered
           // token; the last completed update is current and invalidates earlier tokens per the
           // single-token policy.
-          await userRepository.rotatePendingVerificationTokenByEmail(
-            recoveryTarget.email,
-            verificationTokenHash,
-            emailVerificationExpiresAt
-          );
+          const recoveryUserId = recoveryTarget.userId.toString();
+          try {
+            const rotated = await userRepository.rotatePendingVerificationTokenByEmail(
+              recoveryTarget.email,
+              verificationTokenHash,
+              emailVerificationExpiresAt
+            );
+
+            if (!rotated) {
+              logger.warn(
+                { userId: recoveryUserId, reason: 'ROTATION_NOT_APPLIED' },
+                'Verification email recovery delivered but token rotation did not apply; account remains eligible for retry'
+              );
+            }
+          } catch (rotationError) {
+            logger.error(
+              {
+                userId: recoveryUserId,
+                reason: 'ROTATION_FAILED',
+                errorName: rotationError instanceof Error ? rotationError.name : 'UnknownError'
+              },
+              'Verification email recovery delivered but token rotation failed; account remains eligible for retry'
+            );
+          }
 
           return { status: 'accepted' };
         }
@@ -285,14 +325,17 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
       const sessionId = new Types.ObjectId();
       const refreshToken = generateRefreshToken();
 
+      const userAgent = truncateMetadata(input.userAgent, USER_AGENT_MAX_LENGTH);
+      const ipAddress = truncateMetadata(input.ipAddress, IP_ADDRESS_MAX_LENGTH);
+
       await refreshSessionRepository.create({
         sessionId,
         userId: user._id,
         tokenHash: hashRefreshToken(refreshToken),
         familyId,
         expiresAt: new Date(currentTime.getTime() + refreshTokenTtlMs()),
-        ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
-        ...(input.ipAddress === undefined ? {} : { ipAddress: input.ipAddress })
+        ...(userAgent === undefined ? {} : { userAgent }),
+        ...(ipAddress === undefined ? {} : { ipAddress })
       });
 
       await userRepository.updateLastLogin(user._id, currentTime);
@@ -344,45 +387,69 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
         throw invalidRefreshTokenError();
       }
 
-      const newSessionId = new Types.ObjectId();
-      const newRefreshToken = generateRefreshToken();
+      const userAgent = truncateMetadata(input.userAgent, USER_AGENT_MAX_LENGTH);
+      const ipAddress = truncateMetadata(input.ipAddress, IP_ADDRESS_MAX_LENGTH);
+      let newSessionId = new Types.ObjectId();
+      let newRefreshToken = generateRefreshToken();
 
-      // The replacement session is persisted before the conditional consume. If another request
-      // wins the consume race, its family revocation includes this new session, so a replay can
-      // never leave a concurrent caller with a live token.
-      await refreshSessionRepository.create({
-        sessionId: newSessionId,
-        userId: session.userId,
-        tokenHash: hashRefreshToken(newRefreshToken),
-        familyId: session.familyId,
-        expiresAt: new Date(currentTime.getTime() + refreshTokenTtlMs()),
-        ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
-        ...(input.ipAddress === undefined ? {} : { ipAddress: input.ipAddress })
-      });
-
-      let consumed;
+      // Replacement creation, consumption of the presented session, and last-used tracking are
+      // committed atomically. If the consume loses a concurrent race (or any step fails), the
+      // transaction rolls back so no orphan replacement session survives.
+      const mongoSession = await mongoose.startSession();
       try {
-        consumed = await refreshSessionRepository.markConsumed(session._id, {
-          consumedAt: currentTime,
-          replacedBySessionId: newSessionId
+        await mongoSession.withTransaction(async () => {
+          newSessionId = new Types.ObjectId();
+          newRefreshToken = generateRefreshToken();
+
+          await refreshSessionRepository.create(
+            {
+              sessionId: newSessionId,
+              userId: session.userId,
+              tokenHash: hashRefreshToken(newRefreshToken),
+              familyId: session.familyId,
+              expiresAt: new Date(currentTime.getTime() + refreshTokenTtlMs()),
+              ...(userAgent === undefined ? {} : { userAgent }),
+              ...(ipAddress === undefined ? {} : { ipAddress })
+            },
+            { session: mongoSession }
+          );
+
+          const consumed = await refreshSessionRepository.markConsumed(
+            session._id,
+            {
+              consumedAt: currentTime,
+              replacedBySessionId: newSessionId
+            },
+            { session: mongoSession }
+          );
+
+          if (!consumed) {
+            throw new RefreshConsumeConflictError();
+          }
+
+          await refreshSessionRepository.touchLastUsed(session._id, currentTime, {
+            session: mongoSession
+          });
         });
       } catch (error) {
-        await refreshSessionRepository.revokeFamily(session.familyId, {
-          revokedAt: currentTime,
-          revocationReason: 'logout'
-        });
+        if (error instanceof RefreshConsumeConflictError) {
+          // A concurrent refresh consumed or revoked the session first. The transaction has
+          // already rolled back the replacement; revoke the family outside the transaction.
+          await refreshSessionRepository.revokeFamily(session.familyId, {
+            revokedAt: currentTime,
+            revocationReason: 'reuse_detected'
+          });
+          throw invalidRefreshTokenError();
+        }
+
+        logger.error(
+          { errorName: error instanceof Error ? error.name : 'UnknownError' },
+          'Refresh session rotation failed and was rolled back'
+        );
         throw error;
+      } finally {
+        await mongoSession.endSession();
       }
-
-      if (!consumed) {
-        await refreshSessionRepository.revokeFamily(session.familyId, {
-          revokedAt: currentTime,
-          revocationReason: 'reuse_detected'
-        });
-        throw invalidRefreshTokenError();
-      }
-
-      await refreshSessionRepository.touchLastUsed(session._id, currentTime);
 
       const accessToken = signAccessToken({
         sub: user._id.toString(),
@@ -399,6 +466,7 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
 
     async logout(input: LogoutInput): Promise<LogoutResult> {
       const currentTime = now();
+      let revoked = false;
 
       if (input.refreshToken) {
         const session = await refreshSessionRepository.findByTokenHash(
@@ -411,6 +479,25 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
             revokedAt: currentTime,
             revocationReason: 'logout'
           });
+          revoked = true;
+        }
+      }
+
+      if (!revoked && input.accessToken) {
+        const claims = verifyAccessToken(input.accessToken);
+        if (claims) {
+          const session = await refreshSessionRepository.findById(claims.sid);
+          if (
+            session &&
+            !session.revokedAt &&
+            session.familyId === claims.fam &&
+            session.userId.toString() === claims.sub
+          ) {
+            await refreshSessionRepository.revokeSession(session._id, {
+              revokedAt: currentTime,
+              revocationReason: 'logout'
+            });
+          }
         }
       }
 

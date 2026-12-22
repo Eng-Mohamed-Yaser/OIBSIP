@@ -10,6 +10,7 @@ import {
 import { AppError } from '../../shared/errors/app-error.js';
 import {
   clearAuthCookies,
+  readAccessTokenCookie,
   readRefreshTokenCookie,
   setAuthCookies
 } from './security/cookies.js';
@@ -34,9 +35,16 @@ function validatedBody<T>(req: Request, schema: ZodType<T>): T {
   return schema.parse(validated?.body);
 }
 
+function truncateMetadata(value: string | undefined, maxLength: number): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  if (normalized.length === 0) return undefined;
+  return normalized.slice(0, maxLength);
+}
+
 function requestMetadata(req: Request): { userAgent?: string; ipAddress?: string } {
-  const userAgent = req.get('user-agent');
-  const ipAddress = req.ip;
+  const userAgent = truncateMetadata(req.get('user-agent'), 512);
+  const ipAddress = truncateMetadata(req.ip, 64);
   return {
     ...(userAgent === undefined ? {} : { userAgent }),
     ...(ipAddress === undefined ? {} : { ipAddress })
@@ -107,7 +115,8 @@ export function createAuthRouter(authService: AuthService): Router {
 
   router.post('/logout', async (req, res) => {
     const refreshToken = readRefreshTokenCookie(req);
-    const result = await authService.logout({ refreshToken });
+    const accessToken = readAccessTokenCookie(req);
+    const result = await authService.logout({ refreshToken, accessToken });
     clearAuthCookies(res);
     res.status(200).json({
       success: true,

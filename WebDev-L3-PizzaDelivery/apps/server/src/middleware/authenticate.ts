@@ -45,6 +45,9 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
     if (
       !session ||
       session.revokedAt !== undefined ||
+      // Rotated sessions are consumed: access tokens tied to the old session stop working
+      // immediately instead of remaining valid until JWT expiry.
+      session.consumedAt !== undefined ||
       session.familyId !== claims.fam ||
       session.userId.toString() !== user._id.toString() ||
       session.expiresAt.getTime() <= Date.now()
