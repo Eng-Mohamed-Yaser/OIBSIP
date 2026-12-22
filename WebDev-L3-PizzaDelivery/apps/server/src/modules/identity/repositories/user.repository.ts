@@ -215,3 +215,93 @@ export async function deletePendingUnverifiedUser(
   }).exec();
   return result.deletedCount === 1;
 }
+
+export interface PasswordResetTarget {
+  userId: Types.ObjectId;
+  email: string;
+  firstName: string;
+}
+
+// Looks up a password-reset target without changing token state. Only active, email-verified
+// accounts are eligible, so pending and suspended accounts never receive a reset email.
+export async function findPasswordResetTargetByEmail(
+  email: string
+): Promise<PasswordResetTarget | null> {
+  const user = await UserModel.findOne({
+    email: normalizeEmail(email),
+    status: 'active',
+    emailVerified: true
+  })
+    .select('_id email firstName')
+    .exec();
+
+  if (!user) return null;
+
+  return {
+    userId: user._id,
+    email: user.email,
+    firstName: user.firstName
+  };
+}
+
+// Atomically stores a delivered reset credential only for an active, verified account. The
+// previous token hash is invalidated in the same single-document update that stores the new hash
+// and expiry. Called only after delivery succeeds, so failed requests never write state.
+export async function rotatePasswordResetTokenByEmail(
+  email: string,
+  tokenHash: string,
+  expiresAt: Date
+): Promise<PasswordResetTarget | null> {
+  const user = await UserModel.findOneAndUpdate(
+    {
+      email: normalizeEmail(email),
+      status: 'active',
+      emailVerified: true
+    },
+    {
+      $set: {
+        passwordResetTokenHash: tokenHash,
+        passwordResetExpiresAt: expiresAt
+      }
+    },
+    { returnDocument: 'after', runValidators: true }
+  ).exec();
+
+  if (!user) return null;
+
+  return {
+    userId: user._id,
+    email: user.email,
+    firstName: user.firstName
+  };
+}
+
+// Atomic single-use consumption: only one caller can match an unexpired reset token on an
+// active, email-verified account. The reset token fields are cleared in the same update that
+// stores the new password hash.
+export async function consumePasswordResetTokenAndUpdatePassword(
+  tokenHash: string,
+  passwordHash: string,
+  now: Date = new Date(),
+  options: WriteOptions = {}
+): Promise<UserDocument | null> {
+  if (tokenHash.length === 0) return null;
+
+  return UserModel.findOneAndUpdate(
+    {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: { $gt: now },
+      status: 'active',
+      emailVerified: true
+    },
+    {
+      $set: { passwordHash },
+      $unset: { passwordResetTokenHash: 1, passwordResetExpiresAt: 1 }
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+      ...(options.session ? { session: options.session } : {})
+    }
+  ).exec();
+}

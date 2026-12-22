@@ -8,15 +8,34 @@ export interface VerificationEmailMessage {
   verificationToken: string;
 }
 
+export interface PasswordResetEmailMessage {
+  to: string;
+  firstName: string;
+  resetToken: string;
+  expiresInMinutes: number;
+}
+
 export interface EmailSender {
   isConfigured(): boolean;
   sendVerificationEmail(message: VerificationEmailMessage): Promise<void>;
+  sendPasswordResetEmail(message: PasswordResetEmailMessage): Promise<void>;
 }
 
 export function buildVerificationUrl(verificationToken: string): string {
   const url = new URL(env.EMAIL_VERIFICATION_URL);
   url.searchParams.set('token', verificationToken);
   return url.toString();
+}
+
+export function buildPasswordResetUrl(resetToken: string): string {
+  const url = new URL(env.PASSWORD_RESET_URL);
+  url.searchParams.set('token', resetToken);
+  return url.toString();
+}
+
+function unconfiguredDeliveryError(): AppError {
+  logger.warn({ errorCode: 'EMAIL_DELIVERY_NOT_CONFIGURED' }, 'Email delivery provider is not configured');
+  return new AppError(503, 'Email delivery is not configured', 'EMAIL_DELIVERY_NOT_CONFIGURED');
 }
 
 // No email provider is approved or configured yet. This adapter keeps the application boundary
@@ -26,8 +45,10 @@ export const unconfiguredEmailSender: EmailSender = {
     return false;
   },
   async sendVerificationEmail(): Promise<void> {
-    logger.warn({ errorCode: 'EMAIL_DELIVERY_NOT_CONFIGURED' }, 'Email delivery provider is not configured');
-    throw new AppError(503, 'Email delivery is not configured', 'EMAIL_DELIVERY_NOT_CONFIGURED');
+    throw unconfiguredDeliveryError();
+  },
+  async sendPasswordResetEmail(): Promise<void> {
+    throw unconfiguredDeliveryError();
   }
 };
 

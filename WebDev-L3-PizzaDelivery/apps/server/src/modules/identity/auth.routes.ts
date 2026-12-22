@@ -20,11 +20,15 @@ import {
   setAuthCookies
 } from './security/cookies.js';
 import {
+  forgotPasswordRequestSchema,
   loginRequestSchema,
   registerRequestSchema,
+  resetPasswordRequestSchema,
   verifyEmailRequestSchema,
+  type ForgotPasswordBody,
   type LoginBody,
   type RegisterBody,
+  type ResetPasswordBody,
   type VerifyEmailBody
 } from './validators/auth.schemas.js';
 import type { AuthService } from './services/auth.service.js';
@@ -72,6 +76,39 @@ export function createAuthRouter(authService: AuthService): Router {
       res.status(200).json({
         success: true,
         message: 'Email verified successfully',
+        data: result
+      });
+    }
+  );
+
+  router.post(
+    '/forgot-password',
+    authRateLimiter,
+    validate(forgotPasswordRequestSchema),
+    async (req, res) => {
+      const body = validatedBody<ForgotPasswordBody>(req, forgotPasswordRequestSchema.shape.body);
+      const result = await authService.requestPasswordReset(body);
+      res.status(202).json({
+        success: true,
+        message: 'If an account exists for that email, a password reset email has been sent.',
+        data: result
+      });
+    }
+  );
+
+  router.post(
+    '/reset-password',
+    authRateLimiter,
+    validate(resetPasswordRequestSchema),
+    async (req, res) => {
+      const body = validatedBody<ResetPasswordBody>(req, resetPasswordRequestSchema.shape.body);
+      const result = await authService.resetPassword(body);
+      // Existing sessions are revoked by the service; clear any cookies presented by this
+      // browser and never issue new login cookies from the reset endpoint.
+      clearAuthCookies(res);
+      res.status(200).json({
+        success: true,
+        message: 'Password reset successful',
         data: result
       });
     }

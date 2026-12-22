@@ -50,6 +50,25 @@ export interface VerifyEmailResult {
   emailVerified: true;
 }
 
+export interface ForgotPasswordInput {
+  email: string;
+}
+
+// Deliberately generic so password-reset request responses do not reveal account existence,
+// eligibility, or delivery outcome.
+export interface ForgotPasswordResult {
+  status: 'accepted';
+}
+
+export interface ResetPasswordInput {
+  token: string;
+  password: string;
+}
+
+export interface ResetPasswordResult {
+  status: 'password_reset';
+}
+
 export interface LoginInput {
   email: string;
   password: string;
@@ -77,6 +96,15 @@ class RefreshConsumeConflictError extends Error {
   }
 }
 
+// Internal marker used to abort the reset transaction when the presented token is invalid,
+// expired, already consumed, or the account is no longer eligible. It must never escape the service.
+class PasswordResetTokenConflictError extends Error {
+  constructor() {
+    super('Password reset token could not be consumed');
+    this.name = 'PasswordResetTokenConflictError';
+  }
+}
+
 export interface IssuedTokens {
   accessToken: string;
   refreshToken: string;
@@ -100,6 +128,8 @@ export interface AuthServiceDependencies {
 export interface AuthService {
   register(input: RegisterInput): Promise<RegisterResult>;
   verifyEmail(input: VerifyEmailInput): Promise<VerifyEmailResult>;
+  requestPasswordReset(input: ForgotPasswordInput): Promise<ForgotPasswordResult>;
+  resetPassword(input: ResetPasswordInput): Promise<ResetPasswordResult>;
   login(input: LoginInput): Promise<LoginResult>;
   refresh(input: RefreshInput): Promise<LoginResult>;
   logout(input: LogoutInput): Promise<LogoutResult>;
@@ -114,6 +144,10 @@ function invalidCredentialsError(): AppError {
 
 function invalidRefreshTokenError(): AppError {
   return new AppError(401, 'Invalid or expired refresh token', 'INVALID_REFRESH_TOKEN');
+}
+
+function invalidResetTokenError(): AppError {
+  return new AppError(400, 'Invalid or expired password reset token', 'INVALID_RESET_TOKEN');
 }
 
 function toPublicUser(user: UserDocument): PublicUser {
@@ -295,6 +329,128 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
         status: 'active',
         emailVerified: true
       };
+    },
+
+    async requestPasswordReset(input: ForgotPasswordInput): Promise<ForgotPasswordResult> {
+      // Fail consistently before account lookup so provider availability does not become an
+      // observable difference between existing and non-existing email addresses.
+      if (!dependencies.emailSender.isConfigured()) {
+        logger.warn({ errorCode: 'EMAIL_DELIVERY_NOT_CONFIGURED' }, 'Email delivery provider is not configured');
+        throw new AppError(503, 'Email delivery is not configured', 'EMAIL_DELIVERY_NOT_CONFIGURED');
+      }
+
+      const target = await userRepository.findPasswordResetTargetByEmail(input.email);
+
+      // Unknown and ineligible accounts receive the same neutral outcome, and no token is
+      // generated or persisted for them.
+      if (!target) {
+        return { status: 'accepted' };
+      }
+
+      const currentTime = now();
+      const resetToken = generateVerificationToken();
+      const resetTokenHash = hashVerificationToken(resetToken);
+      const expiresInMinutes = env.PASSWORD_RESET_TOKEN_TTL_MINUTES;
+      const passwordResetExpiresAt = new Date(currentTime.getTime() + expiresInMinutes * 60_000);
+
+      try {
+        // Send before storing the replacement so a failed delivery leaves any previously
+        // delivered token untouched and usable.
+        await dependencies.emailSender.sendPasswordResetEmail({
+          to: target.email,
+          firstName: target.firstName,
+          resetToken,
+          expiresInMinutes
+        });
+      } catch (deliveryError) {
+        logger.error(
+          { userId: target.userId.toString(), errorCode: errorCodeOf(deliveryError) },
+          'Password reset email delivery failed; any previously delivered reset token remains unchanged'
+        );
+
+        return { status: 'accepted' };
+      }
+
+      // Persist the replacement only after its email was delivered. The conditional update still
+      // requires an active, verified account, so concurrent suspension prevents token writes.
+      // Concurrent successful requests each write only a delivered token; the last completed
+      // update is current and invalidates earlier tokens per the single-token policy.
+      const targetUserId = target.userId.toString();
+      try {
+        const rotated = await userRepository.rotatePasswordResetTokenByEmail(
+          target.email,
+          resetTokenHash,
+          passwordResetExpiresAt
+        );
+
+        if (!rotated) {
+          logger.warn(
+            { userId: targetUserId, reason: 'ROTATION_NOT_APPLIED' },
+            'Password reset email delivered but token rotation did not apply'
+          );
+        }
+      } catch (rotationError) {
+        logger.error(
+          {
+            userId: targetUserId,
+            reason: 'ROTATION_FAILED',
+            errorName: rotationError instanceof Error ? rotationError.name : 'UnknownError'
+          },
+          'Password reset email delivered but token rotation failed'
+        );
+      }
+
+      return { status: 'accepted' };
+    },
+
+    async resetPassword(input: ResetPasswordInput): Promise<ResetPasswordResult> {
+      const tokenHash = hashVerificationToken(input.token.trim());
+      // Hashing happens before the transaction so the expensive work does not hold a database
+      // session open.
+      const passwordHash = await dependencies.passwordHasher.hash(input.password);
+      const currentTime = now();
+
+      // Token consumption, password update, and revocation of every existing refresh session
+      // commit atomically. If the token is invalid or already consumed, the transaction rolls
+      // back and no session revocation or password change survives.
+      const mongoSession = await mongoose.startSession();
+      try {
+        await mongoSession.withTransaction(async () => {
+          const updatedUser = await userRepository.consumePasswordResetTokenAndUpdatePassword(
+            tokenHash,
+            passwordHash,
+            currentTime,
+            { session: mongoSession }
+          );
+
+          if (!updatedUser) {
+            throw new PasswordResetTokenConflictError();
+          }
+
+          await refreshSessionRepository.revokeAllForUser(
+            updatedUser._id,
+            {
+              revokedAt: currentTime,
+              revocationReason: 'password_changed'
+            },
+            { session: mongoSession }
+          );
+        });
+      } catch (error) {
+        if (error instanceof PasswordResetTokenConflictError) {
+          throw invalidResetTokenError();
+        }
+
+        logger.error(
+          { errorName: error instanceof Error ? error.name : 'UnknownError' },
+          'Password reset transaction failed and was rolled back'
+        );
+        throw error;
+      } finally {
+        await mongoSession.endSession();
+      }
+
+      return { status: 'password_reset' };
     },
 
     async login(input: LoginInput): Promise<LoginResult> {

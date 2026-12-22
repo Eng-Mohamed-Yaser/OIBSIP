@@ -3,6 +3,18 @@ import { z } from 'zod';
 
 export const DEVELOPMENT_JWT_ACCESS_SECRET = 'development-only-insecure-access-token-secret-change-me';
 export const ENV_EXAMPLE_JWT_ACCESS_PLACEHOLDER = 'replace-with-at-least-32-random-characters';
+export const DEFAULT_PASSWORD_RESET_URL = 'http://localhost:5173/reset-password';
+
+function isLocalhostUrl(value: string): boolean {
+  const hostname = new URL(value).hostname.toLowerCase();
+  return (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  );
+}
 
 export const envSchema = z
   .object({
@@ -34,6 +46,8 @@ export const envSchema = z
   ),
   EMAIL_VERIFICATION_URL: z.string().url().default('http://localhost:5173/verify-email'),
   EMAIL_VERIFICATION_TOKEN_TTL_MINUTES: z.coerce.number().int().min(1).max(7 * 24 * 60).default(24 * 60),
+  PASSWORD_RESET_URL: z.string().url().default(DEFAULT_PASSWORD_RESET_URL),
+  PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(20),
   // Argon2id: 64 MiB memory, 3 iterations, 1 lane (OWASP-recommended baseline).
   PASSWORD_HASH_MEMORY_COST: z.coerce.number().int().min(8192).max(1_048_576).default(65_536),
   PASSWORD_HASH_TIME_COST: z.coerce.number().int().min(1).max(20).default(3),
@@ -49,6 +63,13 @@ export const envSchema = z
         code: 'custom',
         path: ['JWT_ACCESS_SECRET'],
         message: 'JWT_ACCESS_SECRET must be set to a non-default value in production'
+      });
+    }
+    if (isLocalhostUrl(data.PASSWORD_RESET_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PASSWORD_RESET_URL'],
+        message: 'PASSWORD_RESET_URL must be set to the configured frontend URL in production'
       });
     }
   });

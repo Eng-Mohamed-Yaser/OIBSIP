@@ -158,6 +158,25 @@ export async function revokeSession(
   ).exec();
 }
 
+// Revokes every not-yet-revoked session for a user (used when a password reset invalidates all
+// existing sessions). Returns the number of sessions revoked.
+export async function revokeAllForUser(
+  userId: string | Types.ObjectId,
+  input: RevokeSessionInput,
+  options: WriteOptions = {}
+): Promise<number> {
+  if (typeof userId === 'string' && !isObjectIdString(userId)) return 0;
+  const result = await RefreshSessionModel.updateMany(
+    { userId, revokedAt: { $exists: false } },
+    { $set: buildSessionUpdate(input) },
+    {
+      runValidators: true,
+      ...(options.session ? { session: options.session } : {})
+    }
+  ).exec();
+  return result.modifiedCount;
+}
+
 // Revokes every not-yet-revoked session in a rotation family (used when token reuse is detected).
 export async function revokeFamily(
   familyId: string,

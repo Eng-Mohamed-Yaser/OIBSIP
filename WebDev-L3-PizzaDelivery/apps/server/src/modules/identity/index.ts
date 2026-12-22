@@ -8,6 +8,8 @@ export { createAuthRouter } from './auth.routes.js';
 export { createAuthService } from './services/auth.service.js';
 export type {
   AuthService,
+  ForgotPasswordInput,
+  ForgotPasswordResult,
   IssuedTokens,
   LoginInput,
   LoginResult,
@@ -15,6 +17,8 @@ export type {
   LogoutResult,
   RefreshInput,
   RegisterInput,
+  ResetPasswordInput,
+  ResetPasswordResult,
   VerifyEmailInput
 } from './services/auth.service.js';
 export { authenticate, getRequestAuth } from '../../middleware/authenticate.js';
@@ -48,11 +52,16 @@ export {
 } from './security/tokens.js';
 export type { AccessTokenClaims } from './security/tokens.js';
 export {
+  buildPasswordResetUrl,
   buildVerificationUrl,
   createEmailSender,
   unconfiguredEmailSender
 } from './email/email-sender.js';
-export type { EmailSender, VerificationEmailMessage } from './email/email-sender.js';
+export type {
+  EmailSender,
+  PasswordResetEmailMessage,
+  VerificationEmailMessage
+} from './email/email-sender.js';
 export { argon2PasswordHasher } from './security/password.js';
 export type { PasswordHasher } from './security/password.js';
 export {
