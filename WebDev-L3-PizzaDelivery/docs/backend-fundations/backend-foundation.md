@@ -161,6 +161,15 @@ react({
 | `LOG_LEVEL` | `debug` | Pino log level |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window (15 minutes) |
 | `RATE_LIMIT_MAX` | `300` | Requests allowed per window per client |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | Stricter auth endpoint rate-limit window |
+| `AUTH_RATE_LIMIT_MAX` | `30` | Auth endpoint requests allowed per window per client |
+| `EMAIL_PROVIDER` | `unconfigured` | Only the unconfigured placeholder is supported until a provider adapter is approved |
+| `EMAIL_FROM` | unset | Optional sender address for a future provider adapter |
+| `EMAIL_VERIFICATION_URL` | `http://localhost:5173/verify-email` | Base URL used to build verification links |
+| `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` | `1440` | Verification token lifetime (24 hours) |
+| `PASSWORD_HASH_MEMORY_COST` | `19456` | Argon2id memory cost in KiB |
+| `PASSWORD_HASH_TIME_COST` | `2` | Argon2id iteration count |
+| `PASSWORD_HASH_PARALLELISM` | `1` | Argon2id parallelism |
 
 ### Frontends (`apps/client/customer/.env.example`, `apps/client/admin/.env.example`)
 
@@ -241,7 +250,14 @@ npm run build:admin
 
 Readiness reports only MongoDB and Redis connectivity. It does not verify Razorpay, email-provider, or worker-level functionality.
 
-## 8. Verification Results
+## 8. Customer Registration and Email Verification (IAM Step 2)
+
+- `POST /api/v1/auth/register` - creates a normalized, pending, unverified customer account. Caller-supplied `role`, `status`, and `emailVerified` fields are rejected. Passwords must be 8-128 characters with at least one letter and one number and are hashed with Argon2id.
+- `POST /api/v1/auth/verify-email` - atomically consumes an unexpired verification token hash, activates only a pending account, and clears the verification hash and expiry. Invalid, expired, reused, and suspended-account attempts receive the same generic error.
+- Verification tokens are generated from 32 cryptographically random bytes and only the SHA-256 hash and expiry are persisted. Token hashes are single-use and never returned by the API.
+- No email provider is implemented yet. The provider-independent `EmailSender` boundary uses an explicit unconfigured adapter that returns HTTP 503 (`EMAIL_DELIVERY_NOT_CONFIGURED`); pending registration is rolled back when delivery fails.
+
+## 9. Verification Results
 
 Executed on `development` from `WebDev-L3-PizzaDelivery/`:
 
