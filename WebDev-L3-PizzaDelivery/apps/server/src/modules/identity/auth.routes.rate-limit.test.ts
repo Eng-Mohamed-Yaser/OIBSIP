@@ -20,7 +20,7 @@ describe('authentication endpoint rate limiting', () => {
     expect(third.body).toEqual({
       success: false,
       message: 'Too many requests. Please try again later.',
-      data: null
+      data: { code: 'RATE_LIMITED' }
     });
   });
 });

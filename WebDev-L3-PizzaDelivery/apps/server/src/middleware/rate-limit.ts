@@ -7,7 +7,7 @@ function rateLimitHandler(_req: Request, res: Response): void {
   res.status(429).json({
     success: false,
     message: 'Too many requests. Please try again later.',
-    data: null
+    data: { code: 'RATE_LIMITED' }
   });
 }
 
