@@ -7,13 +7,19 @@ export const logger = pino({
     paths: [
       'req.headers.authorization',
       'req.headers.cookie',
+      'req.headers["set-cookie"]',
+      'res.headers["set-cookie"]',
       '*.password',
       '*.passwordHash',
+      '*.passwordResetTokenHash',
       '*.token',
       '*.tokenHash',
+      '*.accessToken',
+      '*.refreshToken',
       '*.verificationToken',
       '*.verificationUrl',
-      '*.emailVerificationTokenHash'
+      '*.emailVerificationTokenHash',
+      '*.cookie'
     ],
     censor: '[REDACTED]'
   },

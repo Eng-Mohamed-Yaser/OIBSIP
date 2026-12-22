@@ -1,14 +1,24 @@
+import { Types } from 'mongoose';
 import { env } from '../../../config/env.js';
 import { logger } from '../../../config/logger.js';
 import { AppError } from '../../../shared/errors/app-error.js';
-import type { Language, Theme } from '../types/identity.types.js';
+import type { Language, PublicUser, Theme } from '../types/identity.types.js';
 import type { EmailSender } from '../email/email-sender.js';
+import * as refreshSessionRepository from '../repositories/refresh-session.repository.js';
 import * as userRepository from '../repositories/user.repository.js';
-import type { PasswordHasher } from '../security/password.js';
+import { DUMMY_PASSWORD_HASH, type PasswordHasher } from '../security/password.js';
+import {
+  generateRefreshToken,
+  generateSessionFamilyId,
+  hashRefreshToken,
+  refreshTokenTtlMs,
+  signAccessToken
+} from '../security/tokens.js';
 import {
   generateVerificationToken,
   hashVerificationToken
 } from '../security/verification-token.js';
+import type { UserDocument } from '../models/user.model.js';
 
 export interface RegisterInput {
   firstName: string;
@@ -34,6 +44,37 @@ export interface VerifyEmailResult {
   emailVerified: true;
 }
 
+export interface LoginInput {
+  email: string;
+  password: string;
+  userAgent?: string | undefined;
+  ipAddress?: string | undefined;
+}
+
+export interface RefreshInput {
+  refreshToken: string;
+  userAgent?: string | undefined;
+  ipAddress?: string | undefined;
+}
+
+export interface LogoutInput {
+  refreshToken?: string | undefined;
+}
+
+export interface IssuedTokens {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface LoginResult {
+  user: PublicUser;
+  tokens: IssuedTokens;
+}
+
+export interface LogoutResult {
+  status: 'logged_out';
+}
+
 export interface AuthServiceDependencies {
   emailSender: EmailSender;
   passwordHasher: PasswordHasher;
@@ -43,6 +84,38 @@ export interface AuthServiceDependencies {
 export interface AuthService {
   register(input: RegisterInput): Promise<RegisterResult>;
   verifyEmail(input: VerifyEmailInput): Promise<VerifyEmailResult>;
+  login(input: LoginInput): Promise<LoginResult>;
+  refresh(input: RefreshInput): Promise<LoginResult>;
+  logout(input: LogoutInput): Promise<LogoutResult>;
+  getCurrentUser(userId: string): Promise<PublicUser>;
+}
+
+// Deliberately identical for unknown email, wrong password, unverified, and suspended accounts so
+// login responses cannot be used to enumerate accounts.
+function invalidCredentialsError(): AppError {
+  return new AppError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
+}
+
+function invalidRefreshTokenError(): AppError {
+  return new AppError(401, 'Invalid or expired refresh token', 'INVALID_REFRESH_TOKEN');
+}
+
+function toPublicUser(user: UserDocument): PublicUser {
+  return {
+    id: user._id.toString(),
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    role: user.role,
+    status: user.status,
+    emailVerified: user.emailVerified,
+    preferredLanguage: user.preferredLanguage,
+    preferredTheme: user.preferredTheme
+  };
+}
+
+function isEligibleForSession(user: UserDocument): boolean {
+  return user.status === 'active' && user.emailVerified;
 }
 
 function errorCodeOf(error: unknown): string {
@@ -187,6 +260,171 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
         status: 'active',
         emailVerified: true
       };
+    },
+
+    async login(input: LoginInput): Promise<LoginResult> {
+      const user = await userRepository.findByEmail(input.email, { includeSensitiveFields: true });
+
+      if (!user) {
+        // Equalize work for unknown accounts: verify against a fixed dummy hash before failing.
+        await dependencies.passwordHasher.verify(DUMMY_PASSWORD_HASH, input.password);
+        throw invalidCredentialsError();
+      }
+
+      const passwordMatches = await dependencies.passwordHasher.verify(
+        user.passwordHash,
+        input.password
+      );
+
+      if (!passwordMatches || !isEligibleForSession(user)) {
+        throw invalidCredentialsError();
+      }
+
+      const currentTime = now();
+      const familyId = generateSessionFamilyId();
+      const sessionId = new Types.ObjectId();
+      const refreshToken = generateRefreshToken();
+
+      await refreshSessionRepository.create({
+        sessionId,
+        userId: user._id,
+        tokenHash: hashRefreshToken(refreshToken),
+        familyId,
+        expiresAt: new Date(currentTime.getTime() + refreshTokenTtlMs()),
+        ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
+        ...(input.ipAddress === undefined ? {} : { ipAddress: input.ipAddress })
+      });
+
+      await userRepository.updateLastLogin(user._id, currentTime);
+
+      const accessToken = signAccessToken({
+        sub: user._id.toString(),
+        role: user.role,
+        sid: sessionId.toString(),
+        fam: familyId
+      });
+
+      return {
+        user: toPublicUser(user),
+        tokens: { accessToken, refreshToken }
+      };
+    },
+
+    async refresh(input: RefreshInput): Promise<LoginResult> {
+      const currentTime = now();
+      const session = await refreshSessionRepository.findByTokenHash(
+        hashRefreshToken(input.refreshToken)
+      );
+
+      if (!session || session.revokedAt) {
+        throw invalidRefreshTokenError();
+      }
+
+      // A consumed refresh token presented again is a replay. Revoke the entire rotation family
+      // so any tokens derived from it stop working immediately.
+      if (session.consumedAt) {
+        await refreshSessionRepository.revokeFamily(session.familyId, {
+          revokedAt: currentTime,
+          revocationReason: 'reuse_detected'
+        });
+        throw invalidRefreshTokenError();
+      }
+
+      if (session.expiresAt.getTime() <= currentTime.getTime()) {
+        throw invalidRefreshTokenError();
+      }
+
+      const user = await userRepository.findById(session.userId);
+
+      if (!user || !isEligibleForSession(user)) {
+        await refreshSessionRepository.revokeFamily(session.familyId, {
+          revokedAt: currentTime,
+          revocationReason: 'admin_action'
+        });
+        throw invalidRefreshTokenError();
+      }
+
+      const newSessionId = new Types.ObjectId();
+      const newRefreshToken = generateRefreshToken();
+
+      // The replacement session is persisted before the conditional consume. If another request
+      // wins the consume race, its family revocation includes this new session, so a replay can
+      // never leave a concurrent caller with a live token.
+      await refreshSessionRepository.create({
+        sessionId: newSessionId,
+        userId: session.userId,
+        tokenHash: hashRefreshToken(newRefreshToken),
+        familyId: session.familyId,
+        expiresAt: new Date(currentTime.getTime() + refreshTokenTtlMs()),
+        ...(input.userAgent === undefined ? {} : { userAgent: input.userAgent }),
+        ...(input.ipAddress === undefined ? {} : { ipAddress: input.ipAddress })
+      });
+
+      let consumed;
+      try {
+        consumed = await refreshSessionRepository.markConsumed(session._id, {
+          consumedAt: currentTime,
+          replacedBySessionId: newSessionId
+        });
+      } catch (error) {
+        await refreshSessionRepository.revokeFamily(session.familyId, {
+          revokedAt: currentTime,
+          revocationReason: 'logout'
+        });
+        throw error;
+      }
+
+      if (!consumed) {
+        await refreshSessionRepository.revokeFamily(session.familyId, {
+          revokedAt: currentTime,
+          revocationReason: 'reuse_detected'
+        });
+        throw invalidRefreshTokenError();
+      }
+
+      await refreshSessionRepository.touchLastUsed(session._id, currentTime);
+
+      const accessToken = signAccessToken({
+        sub: user._id.toString(),
+        role: user.role,
+        sid: newSessionId.toString(),
+        fam: session.familyId
+      });
+
+      return {
+        user: toPublicUser(user),
+        tokens: { accessToken, refreshToken: newRefreshToken }
+      };
+    },
+
+    async logout(input: LogoutInput): Promise<LogoutResult> {
+      const currentTime = now();
+
+      if (input.refreshToken) {
+        const session = await refreshSessionRepository.findByTokenHash(
+          hashRefreshToken(input.refreshToken)
+        );
+
+        if (session && !session.revokedAt) {
+          // Revoking the session immediately invalidates access tokens bound to it as well.
+          await refreshSessionRepository.revokeSession(session._id, {
+            revokedAt: currentTime,
+            revocationReason: 'logout'
+          });
+        }
+      }
+
+      return { status: 'logged_out' };
+    },
+
+    async getCurrentUser(userId: string): Promise<PublicUser> {
+      const user = await userRepository.findById(userId);
+
+      if (!user || !isEligibleForSession(user)) {
+        throw new AppError(401, 'Authentication required', 'UNAUTHENTICATED');
+      }
+
+      return toPublicUser(user);
     }
   };
 }

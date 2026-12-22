@@ -16,3 +16,15 @@ export const REFRESH_SESSION_REVOCATION_REASONS = [
 export type Language = (typeof LANGUAGES)[number];
 export type Theme = (typeof THEMES)[number];
 export type RefreshSessionRevocationReason = (typeof REFRESH_SESSION_REVOCATION_REASONS)[number];
+
+export interface PublicUser {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  role: UserRole;
+  status: AccountStatus;
+  emailVerified: boolean;
+  preferredLanguage: Language;
+  preferredTheme: Theme;
+}

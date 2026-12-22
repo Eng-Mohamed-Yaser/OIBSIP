@@ -35,5 +35,17 @@ export const verifyEmailRequestSchema = z.object({
   body: verifyEmailBodySchema
 });
 
+export const loginBodySchema = z
+  .object({
+    email: z.string().trim().toLowerCase().pipe(z.email().max(254)),
+    password: z.string().min(1, 'Password is required').max(128)
+  })
+  .strict();
+
+export const loginRequestSchema = z.object({
+  body: loginBodySchema
+});
+
 export type RegisterBody = z.infer<typeof registerBodySchema>;
 export type VerifyEmailBody = z.infer<typeof verifyEmailBodySchema>;
+export type LoginBody = z.infer<typeof loginBodySchema>;

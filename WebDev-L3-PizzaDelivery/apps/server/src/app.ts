@@ -11,7 +11,7 @@ import { argon2PasswordHasher } from './modules/identity/security/password.js';
 import { createAuthService, type AuthService } from './modules/identity/services/auth.service.js';
 import { notFoundHandler } from './middleware/not-found.js';
 import { errorHandler } from './middleware/error-handler.js';
-import { apiRateLimiter, authRateLimiter } from './middleware/rate-limit.js';
+import { apiRateLimiter } from './middleware/rate-limit.js';
 
 export interface AppDependencies {
   authService?: AuthService;
@@ -44,7 +44,7 @@ export function createApp(dependencies: AppDependencies = {}) {
     res.status(200).json({ success: true, message: 'OIBSIP Pizza Ordering API', data: { version: '1.0.0' } });
   });
   app.use(`${env.API_PREFIX}/health`, healthRouter);
-  app.use(`${env.API_PREFIX}/auth`, authRateLimiter, createAuthRouter(authService));
+  app.use(`${env.API_PREFIX}/auth`, createAuthRouter(authService));
   app.use(notFoundHandler);
   app.use(errorHandler);
 
