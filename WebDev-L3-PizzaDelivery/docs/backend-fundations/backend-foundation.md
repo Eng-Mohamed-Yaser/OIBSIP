@@ -299,23 +299,70 @@ Readiness reports only MongoDB and Redis connectivity. It does not verify Razorp
 - Ownership: `/api/v1/auth/me` binds the response to the server-side session identity and is integration-tested with two customers and manipulated query/header identifiers. Order/cart ownership enforcement is a documented boundary for those unimplemented modules.
 - Socket.IO is still not initialized; future real-time authorization requirements are recorded in `docs/security/authorization.md` §6. No real-time endpoints or tests were fabricated.
 
+## 8.3 Account Management and Final IAM Security Verification (IAM Step 5)
+
+> **Scope decision (documentation-first):** The approved documentation confirms account-management requirements but defines no API contract for them.
+>
+> Confirmed in approved documents:
+> - FR-02: "Support password recovery and reset" (`docs/requirements/requirement.md` §4); FR-10 lists password reset as a transactional email.
+> - Identity & Access module responsibility: "Password recovery" (`docs/architecture/system-architecture.txt` §6.4); password reset emails are listed as a background job type (§10.3).
+> - Database contract (`docs/database/database-schema.md` §2–§3): `passwordResetTokenHash` and `passwordResetExpiresAt` on `users`; reset tokens must be hashed, expiring, and single-use; a successful password change/reset must revoke all active refresh sessions; `password_changed` is an approved refresh-session revocation reason. `docs/database/database-validation.txt` requires the test "Password reset revokes active sessions".
+> - FR-16/FR-17: `preferredLanguage` and `preferredTheme` are persisted user preferences.
+> - Customer capability "Manage their account information" (`requirement.md` §3.1) is not further specified.
+>
+> Not present in any approved document: endpoint methods/paths (request and consume reset), request/response schemas, HTTP status codes, error codes, rate-limit policy, reset URL/TTL environment configuration names/defaults, email template/content/localization, eligibility rules for pending/suspended/unverified accounts, whether reset consumes tokens or sets cookies, and profile/preferences update endpoints. `docs/api/api-contract.md` §2 and §4 forbid inferring contracts or independently assigning status codes.
+>
+> **Implementation decision:** No account-management endpoint, password-reset flow, email template, schema change, or configuration key was invented in Step 5. `docs/api/api-contract.md` §7 lists no approved account-management or password-reset endpoint. Password recovery/reset is **blocked** pending the project-owner decisions listed below.
+
+### Existing Account Management surface (unchanged in Step 5)
+
+- `GET /api/v1/auth/me` returns the authenticated account's own public profile including `preferredLanguage` and `preferredTheme`; identity is derived from the server-side session and no account identifier parameter is accepted.
+- Registration accepts and persists optional `preferredLanguage` (`en`/`ar`) and `preferredTheme` (`light`/`dark`).
+- The `User` model already defines `passwordResetTokenHash`/`passwordResetExpiresAt` with sensitive-field redaction, and the refresh-session schema already supports the `password_changed` revocation reason. No repository method, service method, email adapter method, route, validation schema, or rate limiter exists for issuing or consuming a password reset token.
+- Profile editing, authenticated password change, email change, account deletion, and session listing/management are not documented in approved API contracts; they were not implemented.
+
+### Final IAM security review (implemented surface)
+
+Reviewed registration, email verification, login, refresh rotation/replay detection, logout, `/auth/me`, authorization policy/middleware, cookies/tokens, password hashing, validation, rate limiting, error handling, CORS/helmet configuration, logging redaction, environment validation, and the existing unit/integration suites. **Result: no Critical or High severity findings for the implemented IAM surface.** Controls confirmed include Argon2id password hashing with malformed-hash safety, SHA-256 hash-only refresh/verification token storage, constant-time token-hash comparison, HttpOnly `SameSite=Strict` cookies with `Secure` in production, transactional refresh rotation with family revocation on reuse/concurrency loss, immediate rejection of consumed/revoked sessions, database-backed role/status checks on every authenticated request, strict Zod schemas that reject protected fields, session-bound profile ownership, explicit CORS allow-list, Helmet headers, multiple rate limits with the standard envelope, no token/secret exposure in responses, and structured-logger redaction.
+
+| Severity | Observation | Disposition |
+|---|---|---|
+| Low | Malformed JSON, bodies over the 1 MB limit, and requests from unapproved CORS origins reach the generic error handler and return the standard `500` envelope. The body limit and CORS origin rejection are still enforced (no route processing, no CORS allow header), and no stack trace or internal detail is returned outside development mode. `api-contract.md` does not approve `400`, `413`, or CORS-rejection status mappings. | Deferred pending project-owner approval of status-code mappings; no bypass or data exposure. |
+| Low | Rate limiting uses the default in-memory store, so counters are per API process and reset on restart. | Acceptable for the current single-process scope; a shared store is required before horizontally scaled production deployment and is an infrastructure/owner decision. |
+| Low | Unknown-email login verifies against a fixed dummy Argon2id hash using the approved defaults (64 MiB / 3 iterations / parallelism 1). If a deployment overrides `PASSWORD_HASH_*` parameters, dummy verification work can differ from real account verification work, creating a minor timing difference. | Deferred/minor; defaults match the approved parameters. Revisit if production overrides Argon2id costs. |
+| Informational | `POST /api/v1/auth/logout` given an already-consumed refresh cookie revokes that consumed session rather than its active replacement; the documented access-cookie fallback covers absent/unmatched refresh cookies, and consumed sessions already reject authentication. | Documented behavior; no privilege escalation. |
+| Informational | In `development` mode unexpected errors include `error.message` in response `data.detail`; test/production return `data: null`. | Accepted per engineering standards. |
+| Informational | Logger redaction covers authorization/cookie/`set-cookie` headers and password/token fields; the email adapter test asserts the raw verification token is not logged. There is no dedicated runtime capture test for every redacted field path. | Reviewed; track per feature. |
+
+Added baseline security tests in `apps/server/src/app.security.test.ts`: Helmet security headers and removal of `x-powered-by`; configured CORS origin with credentials; absence of CORS allow headers for unapproved origins; rejection of JSON bodies larger than the 1 MB limit. Existing authentication/session/authorization tests are unchanged.
+
+### Owner decisions required before password recovery/reset implementation
+
+1. Endpoint methods/paths for requesting a reset and consuming a reset token.
+2. Request and response schemas, error codes, HTTP status mappings, and neutral-response behavior for unknown/ineligible accounts.
+3. Rate-limit policy for reset request and token submission (limits, window, keying).
+4. Reset URL and token TTL configuration names/defaults, and whether reset clears existing auth cookies.
+5. Email content/template/localization and delivery behavior when the email provider is unconfigured or fails (including effect on stored token state).
+6. Eligibility rules for pending, unverified, suspended, or already-active accounts.
+7. Whether profile editing, password change, email change, account deletion, or session listing/management are in scope and, if so, their approved contracts; the current docs do not define them.
+
 ## 9. Verification Results
 
-Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 after IAM Step 4 against real local infrastructure:
+Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 after IAM Step 5 against real local infrastructure:
 
 | Command | Exit code | Result |
 |---|---|---|
 | `npm run typecheck` | 0 | Passed for `@oibsip/api`, `@oibsip/customer-web`, and `@oibsip/admin-web` |
 | `npm run lint` | 0 | Passed with no errors or warnings |
-| `npm test` | 0 | Passed: 16 test files, 76 tests (includes new authorization policy and middleware suites) |
-| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 7 test files, 79 tests against real local MongoDB replica set and Redis (includes 5 new authorization integration tests) |
+| `npm test` | 0 | Passed: 17 test files, 80 tests (includes new HTTP baseline security suite) |
+| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 7 test files, 79 tests against real local MongoDB replica set and Redis |
 | `npm run build` | 0 | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
-| `npm audit` | 0 | Not rerun for Step 4; no dependency changes were made. Step 3 run reported `found 0 vulnerabilities`. |
+| `npm audit` | 0 | `found 0 vulnerabilities` |
 | Local service availability probe | 0 | MongoDB reachable at `127.0.0.1:27017`; Redis reachable at `127.0.0.1:6379`; integration suite used replica set `rs0` and Redis test database 15 |
 
-The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. Authorization middleware unit tests use the repository's existing mocked-repository convention for unit isolation; real-database identity/session authorization behavior is covered by `auth.authorization.integration.test.ts`. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3/4.
+The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. Authorization middleware unit tests use the repository's existing mocked-repository convention for unit isolation; real-database identity/session authorization behavior is covered by `auth.authorization.integration.test.ts`. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3–5.
 
-> **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations; the table above records the current Step 3 verification evidence.
+> **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations; the table above records the current Step 5 verification evidence.
 
 ## 9. Known Limitations and Unresolved Issues
 
@@ -326,6 +373,8 @@ The integration suite used the real local MongoDB replica set `rs0` (per-run tes
 - `npm audit` reports 0 vulnerabilities as of the 2026-12-22 verification run.
 - npm warns that install scripts for `esbuild` and `msgpackr-extract` are not covered by allowScripts; builds and tests succeeded regardless.
 - No ordering, menu, payment, or other business modules/pages are implemented beyond the identity foundation. Authorization policies for those modules exist centrally but their endpoints and ownership enforcement must be implemented and verified when each module is introduced; see `docs/security/authorization.md` §9 for pending owner decisions.
+- Password recovery/reset (FR-02), profile editing, authenticated password change, email change, account deletion, and session-management endpoints are not implemented because no approved API contracts define them; see §8.3 for the required owner decisions.
+- Malformed/oversized JSON and unapproved-origin CORS requests currently use the generic `500` envelope pending approved status-code mappings; see §8.3 observations.
 
 ## 10. Next Implementation Sequence
 

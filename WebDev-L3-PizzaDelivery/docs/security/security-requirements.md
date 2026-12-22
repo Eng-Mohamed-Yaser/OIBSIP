@@ -96,6 +96,14 @@ Do not invent role names, permission names, or endpoint-specific status codes. U
 - Full endpoint matrix, resource ownership matrix, threat assessment, and unresolved decisions: `docs/security/authorization.md`.
 - Verification evidence: unit and real MongoDB/Redis integration suites recorded in `docs/backend-fundations/backend-foundation.md` §9.
 
+### 4.2 Final IAM security verification (IAM Step 5 — 2026-12-22)
+
+- Reviewed the implemented IAM surface: registration, email verification, login, refresh rotation/replay detection, logout, `/auth/me`, authorization policy/middleware, cookies/tokens, password hashing, validation, rate limiting, error handling, CORS/Helmet, logger redaction, and environment validation.
+- Result: no Critical or High severity findings for the implemented surface. Detailed observations, deferred low-severity items, and account-management scope decisions are recorded in `docs/backend-fundations/backend-foundation.md` §8.3.
+- Account management: the only implemented surface is the existing authenticated profile read (`GET /api/v1/auth/me`) and persisted preferences accepted at registration. Password recovery/reset is confirmed by FR-02, the architecture, and the database contract, but no API contract (paths, schemas, status codes, rate limits, reset URL/TTL configuration, email content, eligibility rules) is approved. It is **Blocked** pending project-owner approval; no endpoint was invented.
+- Baseline HTTP security tests added in `apps/server/src/app.security.test.ts`: Helmet security headers and removal of `x-powered-by`; configured CORS origin with credentials; absence of CORS allow headers for unapproved origins; rejection of JSON bodies over the 1 MB limit.
+- Existing authentication, session, and authorization suites remain green; verification evidence is in `docs/backend-fundations/backend-foundation.md` §9.
+
 ## 5. Input Validation and Injection Prevention
 
 ### Requirements
@@ -303,17 +311,17 @@ Do not implement a new upload mechanism or storage provider without approval if 
 
 | Security area    | Minimum verification evidence                      | Status                |
 | ---------------- | -------------------------------------------------- | --------------------- |
-| Authentication   | Password, token, registration, account-state tests | Verified for IAM Step 3 scope |
+| Authentication   | Password, token, registration, account-state tests | Verified for implemented IAM Step 5 scope; password recovery/reset blocked on missing approved API contract |
 | Authorization    | Role, permission, ownership tests                  | Verified for implemented IAM Step 4 scope (identity profile + policy/middleware; business modules not implemented) |
-| Input validation | Invalid input and injection tests                  | Track per feature     |
-| Browser security | XSS, CORS, CSRF, cookie, header checks             | Track per feature     |
-| Secrets          | Repository and log inspection                      | Track per release     |
-| Rate limiting    | Global and feature-specific tests                  | Track per feature     |
+| Input validation | Invalid input and injection tests                  | Verified for implemented IAM endpoints (strict Zod schemas, boundary/mass-assignment/oversized-body tests); track per feature |
+| Browser security | XSS, CORS, CSRF, cookie, header checks             | Verified for implemented API baseline (Helmet headers, CORS allow-list, HttpOnly/SameSite cookie tests); XSS/CSRF/UI track per feature |
+| Secrets          | Repository and log inspection                      | Startup validation verified; no committed secrets; redaction config reviewed; track per release |
+| Rate limiting    | Global and feature-specific tests                  | Verified for implemented IAM endpoints (global, auth, login, authenticated); password recovery limit pending contract |
 | Payments         | Verification and idempotency tests                 | Track per integration |
 | Inventory        | Transaction and duplicate-operation tests          | Track per feature     |
 | Real-time events | Connection and event authorization tests           | Track per feature     |
-| Logging          | Sensitive-data redaction tests                     | Track per feature     |
-| Dependencies     | Executed dependency audit                          | Track per release     |
+| Logging          | Sensitive-data redaction tests                     | Redaction config reviewed and raw-token log assertion exists; track per feature |
+| Dependencies     | Executed dependency audit                          | Verified 2026-12-22 (`npm audit`: 0 vulnerabilities); track per release |
 | File uploads     | Validation and access-control tests                | When implemented      |
 
 A status must be one of:

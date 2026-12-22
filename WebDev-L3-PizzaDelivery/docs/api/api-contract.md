@@ -298,6 +298,8 @@ Add an entry for each endpoint as it is approved.
 
 Endpoint authorization details and the approved role/permission matrix are maintained in `docs/security/authorization.md`. No endpoint contract, status code, schema, role, or permission was changed by IAM Step 4.
 
+IAM Step 5 (2026-12-22) documentation review confirmed that no account-management or password-recovery/reset endpoint contract is approved. FR-02 password recovery/reset, profile/preferences update, authenticated password change, email change, account deletion, and session-management flows remain unimplemented pending project-owner approval of their endpoint methods/paths, schemas, status codes, rate limits, reset URL/TTL configuration, email content, and eligibility rules (see `docs/backend-fundations/backend-foundation.md` §8.3). No contract was inferred or added.
+
 Do not fill missing endpoint definitions with assumptions.
 
 ## 8. Authentication and Authorization Contract
