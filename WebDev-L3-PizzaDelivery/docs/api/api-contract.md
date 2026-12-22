@@ -323,7 +323,7 @@ The same neutral response is returned for a known eligible account, an unknown e
 | Condition | HTTP status | Response body |
 |---|---|---|
 | Request validation failure | `400` | Standard validation envelope (`success: false`, `message: "Request validation failed"`, `data` with validation details) |
-| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": null }` |
+| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": { "code": "RATE_LIMITED" } }` |
 | Email delivery provider not configured | `503` | `{ "success": false, "message": "Email delivery is not configured", "data": { "code": "EMAIL_DELIVERY_NOT_CONFIGURED" } }` |
 
 When email delivery is not configured, the `503` response is returned **before account lookup** for both known and unknown email addresses. Unexpected server errors use the standard `500` envelope.
@@ -376,8 +376,8 @@ When email delivery is not configured, the `503` response is returned **before a
 |---|---|---|
 | Request validation failure | `400` | Standard validation envelope (`success: false`, `message: "Request validation failed"`, `data` with validation details) |
 | Invalid, expired, reused, or ineligible-account token | `400` | `{ "success": false, "message": "Invalid or expired password reset token", "data": { "code": "INVALID_RESET_TOKEN" } }` |
-| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": null }` |
-| Unexpected server error | `500` | `{ "success": false, "message": "Internal server error", "data": null }` |
+| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": { "code": "RATE_LIMITED" } }` |
+| Unexpected server error | `500` | `{ "success": false, "message": "Internal server error", "data": null }` (development mode may include `data.detail`) |
 
 **Behavior:**
 
@@ -389,6 +389,169 @@ When email delivery is not configured, the `503` response is returned **before a
 - The response never includes the reset token, the new password, or password/token hashes. Failed reset attempts do not clear cookies.
 
 **Acceptance tests:** `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set only; no Redis usage), `apps/server/src/modules/identity/auth.forgot-password.rate-limit.test.ts`, `apps/server/src/modules/identity/auth.reset-password.rate-limit.test.ts`, `apps/server/src/modules/identity/email/email-sender.test.ts`, `apps/server/src/config/logger.test.ts`, and `apps/server/src/config/env.test.ts`. Redis coverage is provided only by the integration tests that actually use it (`infrastructure/infrastructure.integration.test.ts` and `lifecycle.integration.test.ts`), not by the password-reset suite.
+
+### 6.6 Pizza Catalog (FR-03, FR-12, BR-01/02/09/11)
+
+**Contract Status:** Owner Approved — explicitly approved by the project owner on 2026-12-22 (complete Pizza Catalog contract). Implemented on `development`.
+
+**Approval record:**
+- Decision owner: Project owner
+- Approval status: Owner Approved
+- Approval date: 2026-12-22
+- Related requirements: FR-03 Product Catalog, FR-12 Product Management; BR-01 Backend pricing, BR-02 Product availability, BR-09 Discount validity, BR-11 Product classification flags.
+- Approved scope: the public and admin catalog endpoints below; DTOs, status codes (`201`, `409 SLUG_CONFLICT`, `400 INVALID_DISCOUNT_CONFIG`) and error codes; soft deactivation; admin-only access to administrative catalog listings; EGP integer minor-unit pricing; percentage/fixed discount rules; structured flags; and transactional product bootstrap that creates a product together with its initial active recipe version. Direct `activeRecipeId` updates remain outside Catalog scope and are rejected by `PATCH`; activation is owned by the Recipe HTTP contract in §6.8.
+- Contract change (2026-12-22, Recipe Management & Activation baseline): product creation no longer accepts `activeRecipeId` or requires a pre-existing active recipe. It accepts a required nested `recipe` (`{ ingredients: [{ ingredientId, quantity, unit }] }`) and transactionally creates the product, initial Recipe v1, and activation; `INVALID_ACTIVE_RECIPE` is no longer returned by the normal product-create path. Recipe HTTP endpoints and the dedicated `Recipe.Read`/`Recipe.Manage` permissions are documented in §6.8. Product creation requires both `Products.Create` and `Recipe.Manage`.
+
+**Endpoints and access:**
+
+| Method | Path | Authentication | Authorization | Success |
+|---|---|---|---|---|
+| `GET` | `/api/v1/catalog/categories` | Public | None | `200` active categories sorted by `sortOrder`, then `name.en` |
+| `GET` | `/api/v1/catalog/products` | Public | None | `200` `{ items, pagination }` in active categories |
+| `GET` | `/api/v1/catalog/products/:productId` | Public | None | `200` `{ product }` including category summary, flags, discount, `effectivePrice`, `ingredients` |
+| `GET` | `/api/v1/admin/catalog/categories` | Access cookie | `authorizeRoles('admin')` (admin only) | `200` all categories including inactive |
+| `POST` | `/api/v1/admin/catalog/categories` | Access cookie | `Products.Create` (admin) | `201` `{ category }` |
+| `PATCH` | `/api/v1/admin/catalog/categories/:categoryId` | Access cookie | `Products.Update` (admin) | `200` `{ category }` |
+| `DELETE` | `/api/v1/admin/catalog/categories/:categoryId` | Access cookie | `Products.Delete` (admin) | `200` `{ category }` with `isActive: false` |
+| `GET` | `/api/v1/admin/catalog/products` | Access cookie | `authorizeRoles('admin')` (admin only) | `200` all products including unavailable and inactive-category products |
+| `POST` | `/api/v1/admin/catalog/products` | Access cookie | `Products.Create` + `Recipe.Manage` (admin) | `201` `{ product }` |
+| `PATCH` | `/api/v1/admin/catalog/products/:productId` | Access cookie | `Products.Update` (admin) | `200` `{ product }` |
+| `DELETE` | `/api/v1/admin/catalog/products/:productId` | Access cookie | `Products.Delete` (admin) | `200` `{ product }` with `isAvailable: false` |
+
+All admin routes use `authenticate` and the authenticated-user rate limiter. Per the owner-approved contract, the two admin catalog GET listings use `authorizeRoles('admin')` (admin-only, overriding the broader customer+admin `Products.Read` permission for administrative listings). Catalog mutations use centralized `authorize(permission)` with `Products.Create`, `Products.Update`, and `Products.Delete` (admin only). Customers receive `403 FORBIDDEN` on every `/api/v1/admin/catalog` route. Product creation additionally requires `Recipe.Manage` because it bootstraps and activates the initial Recipe v1 in the same transaction; it validates the product payload before any write and maps duplicate product slugs to `409 SLUG_CONFLICT`.
+
+**Validation and normalization:**
+- Strict bodies reject unknown fields, including `currency`, `isCustomizable`, role, and ownership fields.
+- Category: required localized `name` (`en`/`ar`, 2–60 chars), optional localized `description` (max 300 per language), required normalized unique `slug` (`^[a-z0-9]+(?:-[a-z0-9]+)*$`, max 120), optional `http`/`https` `imageUrl`, optional `isActive` (default `true`), optional non-negative integer `sortOrder` (default `0`). `PATCH` requires at least one field.
+- Product: required `categoryId` ObjectId, localized `name` (2–100), optional localized `description` (max 1,000), normalized unique `slug`, positive integer `basePrice` in EGP minor units, `imageUrls` array of `http`/`https` URLs (max 10), optional flags, optional discount, `type` in `ready_made | customizable`, optional `isAvailable` (default `true`), and on creation a required nested `recipe: { ingredients: [{ ingredientId, quantity, unit }] }` validated by `recipeVersionCreateInputSchema` (non-empty, positive quantities, units `piece | gram | milliliter`, valid ObjectIds, strict unknown-field rejection). The product `_id` is generated server-side. `currency` is always server-set to `EGP`. `activeRecipeId` is server-managed and rejected in request bodies on both creation and `PATCH` (`400` strict validation).
+- Flags are `{ new, discount, special, other }` booleans defaulting to `false`. `PATCH` merges supplied flags with the existing values.
+- Discount: `{ type: "percentage" | "fixed", value, startsAt?, endsAt?, isActive }`; integer `value >= 1`; percentage `value <= 100`; fixed `value < basePrice`; if both dates are supplied, `endsAt > startsAt`. `discount: null` on `PATCH` clears the discount. Validation applies against the resulting base price when either discount or price changes.
+- Query (`GET` products): optional `category` slug, `type`, `page` (default 1), `limit` (default 20, max 100); admin list also accepts `isAvailable=true|false`. Unknown query keys are rejected.
+
+**Public behavior and pricing:**
+- Public category list excludes inactive categories. Public product list excludes products in inactive categories, honors `category` and `type` filters, paginates with `{ page, limit, total, totalPages }`, and includes unavailable (`isAvailable: false`) products so customers can identify them.
+- Filtering by an unknown or inactive category returns `404 CATEGORY_NOT_FOUND`. Product detail returns `404 PRODUCT_NOT_FOUND` when the product is missing or its category is missing/inactive.
+- `effectivePrice` is computed by the backend: base price when the discount is absent, `isActive` is false, or the current time is outside `[startsAt, endsAt]`; percentage uses `Math.round(basePrice * (1 - value / 100))`; fixed subtracts integer minor units. Flags never affect price.
+- Product detail ingredients are read-only projections of the active recipe's ingredient lines from the approved `recipes`/`ingredients` collections: `{ ingredientId, name: { en, ar }, quantity, unit }`. Ingredients missing from the collection are omitted.
+- Public product summary and detail DTOs do not expose the internal `activeRecipeId`; that reference remains persisted on products and is retained in admin product responses for ownership visibility. Public responses keep the approved category summary, flags, discount, `effectivePrice`, and (for detail) ingredients fields.
+
+**Transactional product bootstrap (Catalog → Recipe one-way dependency):**
+- Product creation validates the payload and pre-checks category existence (`404 CATEGORY_NOT_FOUND`) and discount configuration (`400 INVALID_DISCOUNT_CONFIG`) before opening a transaction. It then starts one MongoDB transaction, creates the product without `activeRecipeId` (incomplete internal state only), creates the initial Recipe v1 through the Recipe service using the same session (the new product is visible in-session), activates that recipe transactionally through the Recipe service, re-reads the product in-session, verifies `activeRecipeId` equals Recipe v1, and commits.
+- Public and admin catalog reads, detail lookups, and deactivate/update paths operate only on completed products (products with `activeRecipeId` present), so the product is not publicly or administratively visible before commit. No new product status field is introduced; `activeRecipeId` remains schema-optional internally only to represent this uncommitted bootstrap state, while every completed product has an active recipe pointer.
+- Any failure in product, recipe, or activation persistence rolls back the whole transaction; no product, recipe, or pointer remains, and no public product becomes visible. Recipe validation failures propagate (`400 RECIPE_INGREDIENT_NOT_FOUND`, `400 RECIPE_INGREDIENT_UNIT_MISMATCH`); missing category returns `404 CATEGORY_NOT_FOUND`; duplicate slugs/concurrent same-slug attempts return `409 SLUG_CONFLICT`, leaving at most one product and its single Recipe v1 with no orphan recipes.
+- After creation, Catalog `PATCH` continues to reject direct `activeRecipeId` updates. Recipe version creation and activation happen through the Recipe HTTP contract in §6.8, which updates `Recipe.isActive` and `products.activeRecipeId` in one transaction.
+
+**Error mappings:**
+
+| Condition | Status | `data.code` / body |
+|---|---|---|
+| Zod validation failure | `400` | Standard validation envelope (`message: "Request validation failed"`, `data.issues`) |
+| Initial recipe ingredient missing or unit mismatch during product bootstrap | `400` | `RECIPE_INGREDIENT_NOT_FOUND` / `RECIPE_INGREDIENT_UNIT_MISMATCH` |
+| Discount configuration invalid for resulting base price | `400` | `INVALID_DISCOUNT_CONFIG` |
+| Missing/invalid session | `401` | `UNAUTHENTICATED` |
+| Missing permission | `403` | `FORBIDDEN` |
+| Category not found | `404` | `CATEGORY_NOT_FOUND` |
+| Product not found | `404` | `PRODUCT_NOT_FOUND` |
+| Duplicate category or product slug | `409` | `SLUG_CONFLICT` |
+| Authenticated rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": { "code": "RATE_LIMITED" } }` |
+| Unexpected error | `500` | Standard error envelope |
+
+**Persistence and integrity:** `products` and `categories` Mongoose models follow the approved Group 2 schema and indexes (unique slug; product indexes on `{ categoryId, isAvailable }`, `{ type, isAvailable }`, `{ activeRecipeId }`; category index on `{ isActive, sortOrder }`). `DELETE` endpoints soft-deactivate and never physically delete catalog documents. Catalog code does not accept or update `activeRecipeId` on `PATCH`; during product creation only, the Catalog bootstrap service delegates to the Recipe service to create/activate the initial version inside the same transaction. Catalog never writes `recipes` or `ingredients` directly.
+
+**Acceptance tests:** `apps/server/src/modules/catalog/catalog.integration.test.ts`, `apps/server/src/modules/catalog/product-bootstrap.integration.test.ts` (real MongoDB replica set only; no Redis usage), `apps/server/src/modules/catalog/services/catalog.service.test.ts`, `apps/server/src/modules/catalog/services/product-bootstrap.service.test.ts`, `apps/server/src/modules/catalog/services/pricing.test.ts`, and `apps/server/src/modules/catalog/validators/catalog.schemas.test.ts`.
+
+## 6.7 Ingredients & Inventory (FR-13; FR-14 deferred)
+
+**Contract status:** Owner Approved and implemented (2026-12-22). The module is mounted at `/api/v1/admin/ingredients` and covers the seven endpoints below. FR-14 recipe-based deduction, order validation, reservations/releases, payment integration, low-stock notifications, dashboard statistics, ingredient reactivation, and frontend screens remain out of scope. Recipe management and activation are implemented separately under §6.8.
+
+**Endpoints:**
+
+| Method | Path | Success | Purpose | Permission |
+| --- | --- | --- | --- | --- |
+| `GET` | `/api/v1/admin/ingredients` | `200` | List/filter ingredients | `Inventory.Read` |
+| `POST` | `/api/v1/admin/ingredients` | `201` | Create ingredient | `Inventory.Manage` |
+| `GET` | `/api/v1/admin/ingredients/:ingredientId` | `200` | Ingredient detail | `Inventory.Read` |
+| `PATCH` | `/api/v1/admin/ingredients/:ingredientId` | `200` | Update ingredient metadata | `Inventory.Manage` |
+| `DELETE` | `/api/v1/admin/ingredients/:ingredientId` | `200` | Soft-deactivate (`isAvailable: false`) | `Inventory.Manage` |
+| `POST` | `/api/v1/admin/ingredients/:ingredientId/stock-adjustments` | `201` new / `200` replay | Apply transactional stock adjustment | `Inventory.Manage` |
+| `GET` | `/api/v1/admin/ingredients/:ingredientId/transactions` | `200` | Inventory transaction history | `Inventory.Read` |
+
+All routes use `authenticate`, `authenticatedRateLimiter`, centralized `authorize(permission)`, strict Zod body/params/query validation, and separate API DTOs. Success responses use `{ success, message, data }` with messages `Ingredients retrieved`, `Ingredient created`, `Ingredient retrieved`, `Ingredient updated`, `Ingredient deactivated`, `Stock adjusted`, and `Inventory transactions retrieved`; validation failures return `400` with `data.issues`. Unknown fields are rejected. Lists return `{ items, pagination: { page, limit, total, totalPages } }` with default `page=1`, `limit=20`, maximum `limit=100`, and `totalPages=0` when `total=0`. Ingredient list sorting is `{ "name.en": 1, "_id": 1 }` with optional `category` and `isAvailable` filters; transaction history sorting is `{ createdAt: -1, "_id": -1 }`. Detail/create/update/deactivate responses wrap the DTO as `data.ingredient`; stock adjustments return `data: { ingredient, transaction, replayed }`; history returns `data: { items, pagination }`.
+
+**Ingredient rules:**
+
+- Categories: `base | sauce | cheese | vegetable | meat`; units: `piece | gram | milliliter`; `pricing.unitQuantity` positive finite; `pricing.price` non-negative integer EGP minor units; `pricing.unit === ingredient.unit`. Pricing/unit relationship failures use the standard validation envelope, not a dedicated error code.
+- Create defaults `stockQuantity: 0`, `reservedQuantity: 0`, `isAvailable: true`; client-supplied `stockQuantity`, `reservedQuantity`, or `isAvailable` are rejected on Create and Update.
+- Response-only computed fields: `availableQuantity = stockQuantity - reservedQuantity`; `isLowStock = availableQuantity <= lowStockThreshold`.
+- `PATCH` changes metadata only and remains allowed on deactivated ingredients. A unit change is rejected with `409 INGREDIENT_UNIT_IN_USE` if any saved Recipe (active or inactive, without filtering on `isActive`) references the ingredient.
+- `DELETE` soft-deactivates only: it never deletes documents or transactions, never changes stock/reserved quantities, creates no ledger entry, and repeated `DELETE` returns `200` with the same inactive state. No reactivation endpoint exists.
+
+**Stock adjustment rules:**
+
+- Allowed admin types: `stock_in` (positive only), `manual_adjustment`, and `correction` (non-zero signed). `quantity` must be finite; the resulting `stockQuantity` must be `>= 0` and `>= reservedQuantity`. `reason` is trimmed 1–500 characters; `idempotencyKey` is trimmed 1–200 characters and required. `performedBy` is derived exclusively from `auth.userId` and rejected in request bodies, as are `ingredientId`, `orderId`, `reservationId`, and unknown fields.
+- Steps run in this order: validate request/params/session → derive `performedBy` → build canonical payload → start MongoDB transaction → lookup idempotency key → compare canonical payload → load ingredient (`404 INGREDIENT_NOT_FOUND`) → reject deactivated ingredient (`409 INGREDIENT_DEACTIVATED`) → conditional atomic stock update (`409 INSUFFICIENT_STOCK`) → append immutable ledger entry → commit.
+- Idempotency keys are globally unique across `inventoryTransactions` via the existing unique partial index on `idempotencyKey` (no registry or composite index). Same key + same normalized canonical payload (`ingredientId`, `type`, `quantity` with `-0` normalized to `0`, `reason`, `performedBy`; JSON property order/formatting ignored) returns the original transaction with current ingredient state, `replayed: true`, `200`, and no stock/ledger change. Same key + different canonical payload returns `409 IDEMPOTENCY_KEY_CONFLICT`. Concurrent same-key requests commit at most once; losers roll back stock and compare the committed transaction, replaying only on match. A matching replay remains valid after deactivation; a new key on a deactivated ingredient returns `409 INGREDIENT_DEACTIVATED`.
+- New adjustments return `201` with `replayed: false`; replays return `200` with `replayed: true`.
+
+**Transaction history:** `inventoryTransactions` may contain `stock_in | manual_adjustment | order_deduction | reservation_release | correction`; admin writes only the first, second, and correction. `orderId`/`reservationId` are history-only fields and are never accepted in admin adjustment requests. Every transaction response includes `performedBy`; the model and repository require a valid actor for API-created transactions. The ledger is append-only and rejects model-level update/replace/delete.
+
+**Error mappings:**
+
+| Condition | Status | `data.code` / body |
+| --- | --- | --- |
+| Zod validation failure or invalid ObjectId | `400` | Standard validation envelope (`message: "Request validation failed"`, `data.issues`) |
+| Missing/invalid session | `401` | `UNAUTHENTICATED` |
+| Missing permission | `403` | `FORBIDDEN` |
+| Ingredient not found | `404` | `INGREDIENT_NOT_FOUND` |
+| Ingredient unit referenced by any saved recipe | `409` | `INGREDIENT_UNIT_IN_USE` |
+| Adjustment would leave stock below zero or `reservedQuantity` | `409` | `INSUFFICIENT_STOCK` |
+| Idempotency key reused with different canonical payload | `409` | `IDEMPOTENCY_KEY_CONFLICT` |
+| New adjustment on deactivated ingredient | `409` | `INGREDIENT_DEACTIVATED` |
+| Rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": { "code": "RATE_LIMITED" } }` |
+| Unexpected error | `500` | Standard error envelope; production `data: null`, development may include `data.detail` |
+
+**Acceptance tests:** `apps/server/src/modules/inventory/inventory.integration.test.ts` (real MongoDB replica set only; no Redis usage), `apps/server/src/modules/inventory/services/inventory.service.test.ts`, `apps/server/src/modules/inventory/services/stock-rules.test.ts`, `apps/server/src/modules/inventory/validators/inventory.schemas.test.ts`, and rate-limit unit tests covering the `RATE_LIMITED` envelope.
+
+## 6.8 Recipe Management & Activation (Owner Approved — Implemented)
+
+**Contract status:** Owner Approved and implemented on `development` (2026-12-22). The four routes below are mounted in `apps/server/src/app.ts`: Product Recipe routes under `/api/v1/admin/catalog` before the admin Catalog router, and recipe-by-id/activation routes under `/api/v1/admin/recipes`. Product Recipe routes use route-level `authenticate`, `authenticatedRateLimiter`, and `authorize(...)` so shared `/api/v1/admin/catalog` requests that are not Product Recipe routes fall through to the Catalog router unchanged.
+
+**Endpoints:**
+
+| Method | Path | Success | Purpose | Permission |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/v1/admin/catalog/products/:productId/recipes` | `201` | Create the next inactive recipe version | `Recipe.Manage` (admin) |
+| `GET` | `/api/v1/admin/catalog/products/:productId/recipes` | `200` | List all recipe versions for a product | `Recipe.Read` (admin) |
+| `GET` | `/api/v1/admin/recipes/:recipeId` | `200` | Read any recipe version (active or historical) | `Recipe.Read` (admin) |
+| `POST` | `/api/v1/admin/recipes/:recipeId/activate` | `200` | Transactionally activate a recipe version | `Recipe.Manage` (admin) |
+
+All routes use `authenticate`, `authenticatedRateLimiter`, centralized `authorize(permission)` with the dedicated `Recipe.Read`/`Recipe.Manage` permissions (never `Inventory.Read`/`Inventory.Manage`), strict Zod params/body/query validation, and separate API DTOs. Success responses use `{ success, message, data }` with messages `Recipe version created`, `Recipes retrieved`, `Recipe retrieved`, and `Recipe activated`. Single-recipe responses wrap the DTO as `data: { recipe }`; list returns `data: { items, pagination: { page, limit, total, totalPages } }` sorted by version descending with defaults `page=1`, `limit=20`, maximum `limit=100`. The DTO is `{ id, productId, version, ingredients: [{ ingredientId, quantity, unit }], isActive, createdBy, createdAt, updatedAt }`. Create body accepts only `{ ingredients: [{ ingredientId, quantity, unit }] }`; client-supplied `isActive`, `version`, `createdBy`, `productId`, and unknown fields are rejected with `400`. Historical version resolution for cart compatibility (`resolveRecipeVersion(recipeId, version)`) remains an internal service capability with no additional public HTTP endpoint.
+
+**Database invariants implemented (Group 2):**
+
+- `recipes` documents are immutable versions with `_id`, `productId`, positive integer `version` unique per product (`{ productId, version }` unique index), non-empty `ingredients` (`ingredientId`, positive finite `quantity`, `unit`), `isActive`, `createdBy`, `createdAt`, and `updatedAt`. Duplicate ingredient lines are consolidated by summing quantities per `ingredientId` before persistence, preserving first-seen order; each line's `unit` must match the referenced ingredient's persisted `unit`. No deletion operation exists; Mongoose middleware rejects recipe updates outside the controlled `isActive`/`updatedAt` activation path and rejects deletes, while `bulkWrite` permits inserts only.
+- Creating a version requires a persisted active verified admin actor, an existing product, and existing ingredients. Versions start inactive and receive `max(version) + 1`; duplicate-key races retry version allocation up to 3 attempts and then return `409 RECIPE_VERSION_CONFLICT`. Creating a version never activates it and never changes inventory stock, reserved quantities, or the ledger.
+- At most one active recipe per product is enforced by the unique partial index on `{ productId, isActive }` where `isActive: true`. Activation runs in one MongoDB transaction: deactivate other versions for the product, validate and activate the target version, and update `products.activeRecipeId` (plus timestamp) atomically. Activating the already-active version with a matching product pointer is idempotent. Failures roll back all writes; concurrent activation conflicts map to `409 RECIPE_ACTIVATION_CONFLICT`.
+- Historical inactive recipe versions remain stored and resolvable. Catalog/Recipe product bootstrap (see §6.6) creates the product, initial Recipe v1, and activation in one transaction via a one-way Catalog → Recipe service dependency; public and admin catalog reads expose the product only after commit. Catalog `PATCH` continues to reject direct `activeRecipeId` updates, and public Catalog DTOs hide `activeRecipeId`.
+
+**Error mappings:**
+
+| Condition | Status | `data.code` |
+| --- | --- | --- |
+| Invalid ObjectId, params, query, or unknown/mass-assigned body fields | `400` | Standard validation envelope (`data.issues`) |
+| Missing/invalid session | `401` | `UNAUTHENTICATED` |
+| Missing permission or actor not a persisted active verified admin | `403` | `FORBIDDEN` at HTTP boundary (internal service `RECIPE_ACTOR_NOT_AUTHORIZED` is mapped to standard `FORBIDDEN`) |
+| Product not found | `404` | `PRODUCT_NOT_FOUND` |
+| Recipe not found | `404` | `RECIPE_NOT_FOUND` |
+| Empty ingredients or invalid ingredient quantity | `400` | Standard validation envelope (`data.issues`) |
+| Ingredient missing or unit mismatch | `400` | `RECIPE_INGREDIENT_NOT_FOUND` / `RECIPE_INGREDIENT_UNIT_MISMATCH` |
+| Version allocation or activation conflict | `409` | `RECIPE_VERSION_CONFLICT` / `RECIPE_ACTIVATION_CONFLICT` |
+| Rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": { "code": "RATE_LIMITED" } }` |
+| Unexpected error | `500` | Standard error envelope |
+
+**Scope boundary:** This contract implements recipe management and activation only. FR-14 recipe-based inventory deduction, reservations/releases, order/payment integration, low-stock notifications, and frontend Recipe screens remain unimplemented/deferred.
+
+**Acceptance tests:** `apps/server/src/modules/recipe/validators/recipe.schemas.test.ts`, `services/recipe-validation.test.ts`, `services/recipe.service.test.ts`, `recipe.integration.test.ts` (service-level real MongoDB replica set), and `recipe.http.integration.test.ts` (real MongoDB replica set HTTP coverage: anonymous/customer/admin authz on all four routes, strict validation/mass assignment, ingredient reference errors, version history/reactivation, Catalog ingredient visibility, concurrent activation). Product bootstrap coverage: `apps/server/src/modules/catalog/services/product-bootstrap.service.test.ts` and `product-bootstrap.integration.test.ts` (real MongoDB replica set: pre/post-commit visibility, ingredient-validation rollback, activation-failure rollback after pointer mutation, concurrent same-slug no-orphan behavior). No Redis usage in these suites.
 
 ## 7. API Contract Inventory
 
@@ -411,10 +574,30 @@ Add an entry for each endpoint as it is approved.
 | Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Customer       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Cart           | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
-| Catalog        | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Catalog        | GET     | `/api/v1/catalog/categories` | Owner Approved 2026-12-22 (§6.6) | Public | None |
+| Catalog        | GET     | `/api/v1/catalog/products` | Owner Approved 2026-12-22 (§6.6) | Public | None |
+| Catalog        | GET     | `/api/v1/catalog/products/:productId` | Owner Approved 2026-12-22 (§6.6) | Public | None |
+| Catalog        | GET     | `/api/v1/admin/catalog/categories` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `admin` role only (`authorizeRoles('admin')`) |
+| Catalog        | POST    | `/api/v1/admin/catalog/categories` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Create` (admin) |
+| Catalog        | PATCH   | `/api/v1/admin/catalog/categories/:categoryId` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Update` (admin) |
+| Catalog        | DELETE  | `/api/v1/admin/catalog/categories/:categoryId` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Delete` (admin) |
+| Catalog        | GET     | `/api/v1/admin/catalog/products` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `admin` role only (`authorizeRoles('admin')`) |
+| Catalog        | POST    | `/api/v1/admin/catalog/products` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Create` + `Recipe.Manage` (admin) |
+| Catalog        | PATCH   | `/api/v1/admin/catalog/products/:productId` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Update` (admin) |
+| Catalog        | DELETE  | `/api/v1/admin/catalog/products/:productId` | Owner Approved 2026-12-22 (§6.6) | Access cookie | `Products.Delete` (admin) |
+| Recipe         | POST    | `/api/v1/admin/catalog/products/:productId/recipes` | Owner Approved 2026-12-22 (§6.8) | Access cookie + authenticated limiter | `Recipe.Manage` (admin) |
+| Recipe         | GET     | `/api/v1/admin/catalog/products/:productId/recipes` | Owner Approved 2026-12-22 (§6.8) | Access cookie + authenticated limiter | `Recipe.Read` (admin) |
+| Recipe         | GET     | `/api/v1/admin/recipes/:recipeId` | Owner Approved 2026-12-22 (§6.8) | Access cookie + authenticated limiter | `Recipe.Read` (admin) |
+| Recipe         | POST    | `/api/v1/admin/recipes/:recipeId/activate` | Owner Approved 2026-12-22 (§6.8) | Access cookie + authenticated limiter | `Recipe.Manage` (admin) |
 | Orders         | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Payments       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
-| Inventory      | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Inventory      | GET     | `/api/v1/admin/ingredients` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Read` (admin) |
+| Inventory      | POST    | `/api/v1/admin/ingredients` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Manage` (admin) |
+| Inventory      | GET     | `/api/v1/admin/ingredients/:ingredientId` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Read` (admin) |
+| Inventory      | PATCH   | `/api/v1/admin/ingredients/:ingredientId` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Manage` (admin) |
+| Inventory      | DELETE  | `/api/v1/admin/ingredients/:ingredientId` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Manage` (admin) |
+| Inventory      | POST    | `/api/v1/admin/ingredients/:ingredientId/stock-adjustments` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Manage` (admin) |
+| Inventory      | GET     | `/api/v1/admin/ingredients/:ingredientId/transactions` | Approved 2026-12-22 (§6.7) | Access cookie + authenticated limiter | `Inventory.Read` (admin) |
 | Admin          | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 
 Endpoint authorization details and the approved role/permission matrix are maintained in `docs/security/authorization.md`. No endpoint contract, status code, schema, role, or permission was changed by IAM Step 4.

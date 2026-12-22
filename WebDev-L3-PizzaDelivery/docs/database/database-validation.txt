@@ -88,6 +88,8 @@ products
 - flags are classification only and do not activate discounts.
 - Discount configuration is independently validated.
 - Every sellable product references an active recipe belonging to that product.
+- Internal bootstrap note: activeRecipeId may be absent only transiently on the uncommitted product inside the product-bootstrap transaction; every committed/completed product has activeRecipeId, and public/admin Catalog reads expose completed products only.
+- Product creation bootstraps product + initial Recipe v1 + activation in one transaction; any failure rolls back all writes.
 - Deactivate products instead of deleting historical references.
 
 ingredients

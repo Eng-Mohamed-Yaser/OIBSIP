@@ -554,8 +554,13 @@ Orders.Manage
 Inventory.Read
 Inventory.Manage
 
+Recipe.Read
+Recipe.Manage
+
 Dashboard.Access
 ```
+
+Recipe.Read and Recipe.Manage were added for the Owner Approved Recipe Management & Activation HTTP baseline (2026-12-22, docs/api/api-contract.md section 6.8) and are separate from the Inventory permissions.
 
 ### 7.4 Authorization Flow
 

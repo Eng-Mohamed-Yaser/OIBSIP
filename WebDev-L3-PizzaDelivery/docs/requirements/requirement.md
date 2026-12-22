@@ -136,6 +136,8 @@ Customers must be able to:
 
 The Backend must determine product availability and authoritative pricing.
 
+> **Implementation reference (2026-12-22):** FR-03 catalog reading is implemented as `GET /api/v1/catalog/categories`, `GET /api/v1/catalog/products`, and `GET /api/v1/catalog/products/:productId` under the Owner Approved (2026-12-22) contract in `docs/api/api-contract.md` §6.6. Public reads expose active categories, product descriptions/ingredients from the active recipe, backend-computed effective prices and discount validity, `isAvailable: false` products, and category/type filters/pagination. The requirement above is unchanged.
+
 ### FR-04: Custom Pizza Builder
 
 Customers must be able to customize pizzas using available ingredients.
@@ -294,6 +296,8 @@ Actual discounts must support:
 - Discount validity.
 - Backend-side price calculation.
 
+> **Implementation reference (2026-12-22):** FR-12 product/category management is implemented via Owner Approved (2026-12-22) admin catalog endpoints under `docs/api/api-contract.md` §6.6. All `/api/v1/admin/catalog` routes require authentication; catalog GET listings are restricted to `admin` via `authorizeRoles('admin')`, and mutations use `Products.Create`/`Products.Update`/`Products.Delete`. Categories and products support create/update/soft-deactivate, bilingual names/descriptions, EGP integer pricing, up to 10 images, structured flags, availability, and discount configuration with backend price calculation. Product creation also requires `Recipe.Manage` and transactionally creates the product with its initial Recipe v1 and activation using a required nested `recipe` payload (server-generated product `_id`); product, recipe, and activation commit or roll back together, and the product becomes publicly visible only after commit. Direct `activeRecipeId` updates remain rejected by Catalog `PATCH`; recipe versioning/activation is implemented through the Recipe HTTP contract in `docs/api/api-contract.md` §6.8. The requirement above is unchanged.
+
 ### FR-13: Inventory Management
 
 Administrators must be able to manage inventory categories:
@@ -313,6 +317,8 @@ Requirements:
 - View stock adjustment history.
 - Receive low-stock notifications.
 
+> **Implementation reference (2026-12-22):** FR-13 is implemented in `apps/server/src/modules/inventory/` under the owner-approved contract in `docs/api/api-contract.md` §6.7. Seven admin routes under `/api/v1/admin/ingredients` cover list/detail, create, metadata update, soft deactivation, transactional signed stock adjustments, and transaction history, using `authenticate`, authenticated rate limiting, centralized `Inventory.Read`/`Inventory.Manage` authorization, strict validation, separate API DTOs, computed `availableQuantity`/`isLowStock` (`availableQuantity <= lowStockThreshold`), required `reason` and `idempotencyKey` on adjustments, globally unique idempotency keys with replay/conflict semantics, rollback on failed adjustments, actor-derived `performedBy`, and an append-only ledger. Low-stock notifications and dashboard inventory summaries remain not implemented. Recipe versioning/activation is implemented as the Recipe module (`apps/server/src/modules/recipe/`) with the four mounted admin HTTP routes under `docs/api/api-contract.md` §6.8 using dedicated `Recipe.Read`/`Recipe.Manage` permissions (not Inventory permissions), plus transactional Catalog product bootstrap in §6.6. The requirement above is unchanged.
+
 ### FR-14: Recipe-Based Inventory
 
 The inventory system must support ingredient-level stock deduction.
@@ -328,6 +334,8 @@ Requirements:
 - Prevent duplicate stock deductions.
 - Ensure stock updates are atomic.
 - Record inventory movements.
+
+> **Implementation reference (2026-12-22, partially implemented):** Recipe Management & Activation is implemented in `apps/server/src/modules/recipe/` under the Owner Approved contract in `docs/api/api-contract.md` §6.8: four mounted admin routes (`Recipe.Read`/`Recipe.Manage`) for next-version creation, product version listing, active/historical detail, and transactional activation updating `products.activeRecipeId`, with immutable versions, approved Group 2 persistence invariants, historical version resolution for future carts, and unit/real-MongoDB tests. Transactional Catalog product bootstrap (§6.6) creates the product, initial Recipe v1, and activation atomically. FR-14 recipe-based deduction, pre-order stock validation, reservation/release, and order/payment integration remain **not implemented**. The inventory core provides reusable primitives—atomic conditional stock adjustment in a MongoDB transaction, immutable `inventoryTransactions` ledger entries with `stockBefore`/`stockAfter`, and idempotent replay—but no deduction, pre-order validation, reservation/release, or order/payment integration exists. Deduction only after successful payment confirmation (BR-05) and duplicate-deduction prevention in the order flow remain deferred to the future Order/Payment/Inventory workflow modules; the requirement above is unchanged.
 
 ### FR-15: Admin Order Management
 
@@ -432,9 +440,11 @@ Initial permission definitions:
 | Orders.Manage | No | Yes |
 | Inventory.Read | No | Yes |
 | Inventory.Manage | No | Yes |
+| Recipe.Read | No | Yes |
+| Recipe.Manage | No | Yes |
 | Dashboard.Access | No | Yes |
 
-Additional permissions can be introduced without changing the overall authorization architecture.
+Additional permissions can be introduced without changing the overall authorization architecture. `Recipe.Read` and `Recipe.Manage` were added for the Owner Approved Recipe Management & Activation HTTP baseline (2026-12-22, `docs/api/api-contract.md` §6.8) and are separate from the Inventory permissions.
 
 ### 6.4 Rule-Based Endpoint Authorization
 

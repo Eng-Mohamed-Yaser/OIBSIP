@@ -344,6 +344,8 @@ All timestamps use BSON Date values in MongoDB. Examples use ISO 8601 strings fo
 
 `type` replaces the earlier `isCustomizable` proposal. Do not keep both fields.
 
+> **Internal bootstrap note (Recipe Management & Activation, 2026-12-22):** In persistence, `activeRecipeId` is omitted only transiently for the incomplete product created inside the uncommitted product-bootstrap transaction. Every committed/completed product has `activeRecipeId` set and referencing its active recipe; public and admin Catalog read/update/deactivate paths expose or operate on completed products only. No new product status field is introduced and the approved schema/indexes are unchanged.
+
 ### Product Flags
 
 ```json
@@ -452,6 +454,7 @@ Each embedded ingredient line contains `ingredientId`, positive `quantity`, and 
 - Recipe ingredient quantities must be positive and units must match ingredient configuration.
 - Duplicate ingredient IDs within a recipe must be consolidated.
 - Activation and the corresponding `products.activeRecipeId` update occur in one MongoDB transaction.
+- Product creation bootstraps the product, initial Recipe v1, and activation in one MongoDB transaction; failure rolls back all three writes, and the product is not publicly visible before commit.
 - Both ready-made and customizable sellable products require an active recipe.
 - Customer customization never mutates the base recipe.
 

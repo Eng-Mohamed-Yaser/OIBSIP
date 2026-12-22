@@ -326,6 +326,7 @@ interface Product {
 - `type` is the sole product-type field. Do not add a duplicate `isCustomizable` boolean.
 - `isAvailable` defaults to `true`.
 - Every sellable product must reference an active recipe belonging to that same product. Recipe activation and `activeRecipeId` updates must be transactionally consistent.
+- Persistence note (2026-12-22): the Mongoose schema keeps `activeRecipeId` internally optional solely so the uncommitted product-bootstrap transaction can create the product before its initial Recipe v1 is created and activated in the same transaction. Every committed/completed product has `activeRecipeId`, and public/admin Catalog paths expose or operate on completed products only; no new product status field was added and indexes are unchanged.
 - Product deactivation/unavailability must not alter historical order snapshots.
 - Do not physically delete products referenced by recipes, carts, or historical orders.
 
@@ -447,6 +448,7 @@ interface Recipe {
 - At most one recipe version may be active per product.
 - A unique partial index enforces one active recipe per product.
 - Activating a new version and updating `products.activeRecipeId` must occur in one MongoDB transaction.
+- Product bootstrap creates the product, initial Recipe v1, and activation in one MongoDB transaction; failure rolls back all writes and the product is visible publicly only after commit.
 - Ready-made and customizable products both require an active base recipe.
 - Customer customization is stored separately and must never mutate the base recipe.
 - Orders must snapshot the recipe identifier/version and the ingredient details required to reproduce the purchased configuration.
