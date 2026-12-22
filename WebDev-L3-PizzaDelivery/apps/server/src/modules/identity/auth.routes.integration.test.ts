@@ -686,6 +686,92 @@ describe('customer registration and email verification API', () => {
     expect(verified.status).toBe(200);
   });
 
+  it('logs when post-delivery recovery rotation returns null without exposing tokens and keeps the previous token usable', async () => {
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const rotateSpy = vi
+      .spyOn(UserModel, 'findOneAndUpdate')
+      .mockImplementationOnce(() => ({ exec: async () => null }) as never);
+    const { token: initialToken } = await registerAndCaptureToken();
+
+    try {
+      const recovery = await request(app).post('/api/v1/auth/register').send(registrationPayload());
+      expect(recovery.status).toBe(202);
+      expect(recovery.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
+      expect(emailSender.messages).toHaveLength(2);
+      const deliveredRecoveryToken = emailSender.messages[1]!.verificationToken;
+
+      expect(rotateSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: expect.any(String), reason: 'ROTATION_NOT_APPLIED' }),
+        'Verification email recovery delivered but token rotation did not apply; account remains eligible for retry'
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(initialToken);
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(deliveredRecoveryToken);
+
+      const raw = await UserModel.collection.findOne({ email: 'sara@example.com' });
+      expect(raw?.emailVerificationTokenHash).toBe(hashVerificationToken(initialToken));
+      const deliveredVerification = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: deliveredRecoveryToken });
+      expect(deliveredVerification.status).toBe(400);
+      const initialVerification = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: initialToken });
+      expect(initialVerification.status).toBe(200);
+    } finally {
+      warnSpy.mockRestore();
+      rotateSpy.mockRestore();
+    }
+  });
+
+  it('logs safely when post-delivery recovery rotation throws without exposing tokens and keeps the previous token usable', async () => {
+    const errorSpy = vi.spyOn(logger, 'error');
+    const rotateSpy = vi.spyOn(UserModel, 'findOneAndUpdate').mockImplementationOnce(
+      () =>
+        ({
+          exec: async () => {
+            throw new Error('simulated rotation persistence failure');
+          }
+        }) as never
+    );
+    const { token: initialToken } = await registerAndCaptureToken();
+
+    try {
+      const recovery = await request(app).post('/api/v1/auth/register').send(registrationPayload());
+      expect(recovery.status).toBe(202);
+      expect(recovery.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
+      expect(emailSender.messages).toHaveLength(2);
+      const deliveredRecoveryToken = emailSender.messages[1]!.verificationToken;
+
+      expect(rotateSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: expect.any(String),
+          reason: 'ROTATION_FAILED',
+          errorName: 'Error'
+        }),
+        'Verification email recovery delivered but token rotation failed; account remains eligible for retry'
+      );
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(initialToken);
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(deliveredRecoveryToken);
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('simulated rotation persistence failure');
+
+      const raw = await UserModel.collection.findOne({ email: 'sara@example.com' });
+      expect(raw?.emailVerificationTokenHash).toBe(hashVerificationToken(initialToken));
+      const deliveredVerification = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: deliveredRecoveryToken });
+      expect(deliveredVerification.status).toBe(400);
+      const initialVerification = await request(app)
+        .post('/api/v1/auth/verify-email')
+        .send({ token: initialToken });
+      expect(initialVerification.status).toBe(200);
+    } finally {
+      errorSpy.mockRestore();
+      rotateSpy.mockRestore();
+    }
+  });
+
   it('reports missing provider configuration consistently for new and existing emails and leaves no pending account', async () => {
     const defaultApp = createApp();
 

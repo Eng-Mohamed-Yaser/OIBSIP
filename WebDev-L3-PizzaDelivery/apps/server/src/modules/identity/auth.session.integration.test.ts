@@ -161,6 +161,21 @@ describe('login', () => {
     }
     expect(await RefreshSessionModel.countDocuments()).toBe(0);
   });
+
+  it('truncates an oversized User-Agent before persisting session metadata', async () => {
+    await createAccount('sara@example.com');
+    const longUserAgent = `${'A'.repeat(2000)}-tail-marker`;
+
+    const response = await request(app)
+      .post('/api/v1/auth/login')
+      .set('User-Agent', longUserAgent)
+      .send({ email: 'sara@example.com', password: PASSWORD });
+
+    expect(response.status).toBe(200);
+    const stored = await RefreshSessionModel.findOne({}).exec();
+    expect(stored?.userAgent).toBe('A'.repeat(512));
+    expect(stored?.userAgent).not.toContain('tail-marker');
+  });
 });
 
 describe('access token authentication', () => {
@@ -249,6 +264,36 @@ describe('refresh token rotation and replay protection', () => {
     expect(sessions.every((session) => session.revocationReason === 'reuse_detected')).toBe(true);
   });
 
+  it('rejects the old access token immediately after its refresh session is rotated', async () => {
+    await createAccount('sara@example.com');
+    const loginResponse = await login('sara@example.com');
+    const oldAccessPair = cookiePair(loginResponse, ACCESS_TOKEN_COOKIE)!;
+    const oldRefreshPair = cookiePair(loginResponse, REFRESH_TOKEN_COOKIE)!;
+
+    const stillValid = await request(app).get('/api/v1/auth/me').set('Cookie', oldAccessPair);
+    expect(stillValid.status).toBe(200);
+
+    const rotated = await request(app).post('/api/v1/auth/refresh').set('Cookie', oldRefreshPair);
+    expect(rotated.status).toBe(200);
+    const newAccessPair = cookiePair(rotated, ACCESS_TOKEN_COOKIE)!;
+
+    // The consumed session's access token no longer authenticates; the rotated one does.
+    const oldAccessAfterRotation = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Cookie', oldAccessPair);
+    expect(oldAccessAfterRotation.status).toBe(401);
+    expect(oldAccessAfterRotation.body).toEqual({
+      success: false,
+      message: 'Authentication required',
+      data: { code: 'UNAUTHENTICATED' }
+    });
+
+    const newAccessAfterRotation = await request(app)
+      .get('/api/v1/auth/me')
+      .set('Cookie', newAccessPair);
+    expect(newAccessAfterRotation.status).toBe(200);
+  });
+
   it('allows only one of two concurrent refreshes using the same token', async () => {
     await createAccount('sara@example.com');
     const loginResponse = await login('sara@example.com');
@@ -326,6 +371,31 @@ describe('logout', () => {
     const session = await RefreshSessionModel.findOne({});
     expect(session?.revokedAt).toBeInstanceOf(Date);
     expect(session?.revocationReason).toBe('logout');
+  });
+
+  it('revokes the bound session when only the access cookie is present', async () => {
+    await createAccount('sara@example.com');
+    const loginResponse = await login('sara@example.com');
+    const accessPair = cookiePair(loginResponse, ACCESS_TOKEN_COOKIE)!;
+
+    const logout = await request(app).post('/api/v1/auth/logout').set('Cookie', accessPair);
+    expect(logout.status).toBe(200);
+    expect(logout.body).toEqual({
+      success: true,
+      message: 'Logged out successfully',
+      data: { status: 'logged_out' }
+    });
+
+    const cleared = setCookiesOf(logout);
+    expect(cleared.some((cookie) => cookie.startsWith(`${ACCESS_TOKEN_COOKIE}=;`))).toBe(true);
+    expect(cleared.some((cookie) => cookie.startsWith(`${REFRESH_TOKEN_COOKIE}=;`))).toBe(true);
+
+    const session = await RefreshSessionModel.findOne({});
+    expect(session?.revokedAt).toBeInstanceOf(Date);
+    expect(session?.revocationReason).toBe('logout');
+
+    const me = await request(app).get('/api/v1/auth/me').set('Cookie', accessPair);
+    expect(me.status).toBe(401);
   });
 
   it('is idempotent without a refresh cookie', async () => {

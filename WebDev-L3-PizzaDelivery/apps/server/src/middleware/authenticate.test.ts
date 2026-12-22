@@ -151,8 +151,11 @@ describe('authentication and authorization middleware', () => {
     expect((await withCookie(accessToken())).status).toBe(401);
   });
 
-  it('rejects revoked, expired, mismatched, or missing sessions immediately', async () => {
+  it('rejects revoked, consumed, expired, mismatched, or missing sessions immediately', async () => {
     mocks.findSessionById.mockResolvedValue(activeSession({ revokedAt: new Date() }));
+    expect((await withCookie(accessToken())).status).toBe(401);
+
+    mocks.findSessionById.mockResolvedValue(activeSession({ consumedAt: new Date() }));
     expect((await withCookie(accessToken())).status).toBe(401);
 
     mocks.findSessionById.mockResolvedValue(activeSession({ expiresAt: new Date(Date.now() - 1000) }));

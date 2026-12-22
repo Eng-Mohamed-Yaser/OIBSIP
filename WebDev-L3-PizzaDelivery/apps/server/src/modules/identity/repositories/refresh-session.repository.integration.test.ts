@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { connectDatabase, disconnectDatabase } from '../../../infrastructure/database/connect.js';
 import { cleanupMongoTestDatabase } from '../../../test/integration-helpers.js';
@@ -188,6 +188,90 @@ describe('RefreshSession persistence', () => {
     expect(familyTwo).toHaveLength(1);
     expect(familyTwo[0]?.revokedAt).toBeUndefined();
     expect(familyTwo[0]?.revocationReason).toBeUndefined();
+  });
+
+  it('rolls back replacement creation, consumption, and last-used update when a rotation transaction aborts', async () => {
+    const original = await refreshSessionRepository.create(
+      sessionInput(userId, { tokenHash: 'tx-original', familyId: 'tx-family' })
+    );
+    const replacementId = new Types.ObjectId();
+    const transactionSession = await mongoose.startSession();
+
+    try {
+      transactionSession.startTransaction();
+
+      await refreshSessionRepository.create(
+        sessionInput(userId, {
+          sessionId: replacementId,
+          tokenHash: 'tx-replacement',
+          familyId: 'tx-family'
+        }),
+        { session: transactionSession }
+      );
+
+      const consumed = await refreshSessionRepository.markConsumed(
+        original._id,
+        { consumedAt: new Date(), replacedBySessionId: replacementId },
+        { session: transactionSession }
+      );
+      expect(consumed).not.toBeNull();
+
+      await refreshSessionRepository.touchLastUsed(original._id, new Date(), {
+        session: transactionSession
+      });
+
+      await transactionSession.abortTransaction();
+    } finally {
+      await transactionSession.endSession();
+    }
+
+    expect(await RefreshSessionModel.countDocuments({ _id: replacementId })).toBe(0);
+    const originalAfterRollback = await refreshSessionRepository.findById(original._id);
+    expect(originalAfterRollback?.consumedAt).toBeUndefined();
+    expect(originalAfterRollback?.replacedBySessionId).toBeUndefined();
+    expect(originalAfterRollback?.lastUsedAt).toBeUndefined();
+  });
+
+  it('commits replacement creation, consumption, and last-used update atomically', async () => {
+    const original = await refreshSessionRepository.create(
+      sessionInput(userId, { tokenHash: 'tx-commit-original', familyId: 'tx-commit-family' })
+    );
+    const replacementId = new Types.ObjectId();
+    const consumedAt = new Date();
+    const transactionSession = await mongoose.startSession();
+
+    try {
+      await transactionSession.withTransaction(async () => {
+        await refreshSessionRepository.create(
+          sessionInput(userId, {
+            sessionId: replacementId,
+            tokenHash: 'tx-commit-replacement',
+            familyId: 'tx-commit-family'
+          }),
+          { session: transactionSession }
+        );
+
+        const consumed = await refreshSessionRepository.markConsumed(
+          original._id,
+          { consumedAt, replacedBySessionId: replacementId },
+          { session: transactionSession }
+        );
+        expect(consumed).not.toBeNull();
+
+        await refreshSessionRepository.touchLastUsed(original._id, consumedAt, {
+          session: transactionSession
+        });
+      });
+    } finally {
+      await transactionSession.endSession();
+    }
+
+    const replacement = await refreshSessionRepository.findById(replacementId);
+    expect(replacement).not.toBeNull();
+    const originalAfterCommit = await refreshSessionRepository.findById(original._id);
+    expect(originalAfterCommit?.consumedAt?.toISOString()).toBe(consumedAt.toISOString());
+    expect(originalAfterCommit?.replacedBySessionId?.toString()).toBe(replacementId.toString());
+    expect(originalAfterCommit?.lastUsedAt?.toISOString()).toBe(consumedAt.toISOString());
   });
 
   it('supports last-used tracking and family ordering', async () => {
