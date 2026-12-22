@@ -219,9 +219,9 @@ The documented neutral response is:
 
 This example reflects the backend foundation's documented behavior. Verify it against the current implementation before treating it as the current runtime contract.
 
-**Important:** Do not claim that an email was sent when delivery failed. The external response must preserve the approved anti-enumeration behavior without making a false delivery claim.
+**Important:** Do not claim that an email was sent when delivery failed. This rule applies to the registration and email-verification flows. The external response must preserve the approved anti-enumeration behavior without making a false delivery claim.
 
-**Open conflict (project-owner decision required):** this rule conflicts with the owner-approved §6.5 forgot-password message, which is returned even when configured-provider delivery fails; see §6.5 for the recorded conflict and pending decision.
+**Owner decision (2026-12-22):** The forgot-password response in §6.5 is an intentional privacy-preserving exception to this general rule. Its approved message is retained unchanged and remains independent of account existence, eligibility, and email-delivery outcome; see §6.5.
 
 ### 6.2 Email Verification
 
@@ -275,7 +275,7 @@ The complete endpoint authorization matrix is maintained in `docs/security/autho
 
 ### 6.5 Password Recovery and Reset (FR-02)
 
-**Contract Status:** Approved — explicitly approved by the project owner on 2026-12-22. Implemented on `development`. One contract-wording conflict with §6.1 is recorded below and requires a project-owner decision; the approved runtime message is unchanged.
+**Contract Status:** Approved — explicitly approved by the project owner on 2026-12-22. Implemented on `development`. Follow-up owner decisions on 2026-12-22 (neutral-response exception and temporary acceptance of timing risk) are recorded below; the runtime contract is unchanged.
 
 **Approval record:**
 - Decision owner: Project owner
@@ -283,6 +283,10 @@ The complete endpoint authorization matrix is maintained in `docs/security/autho
 - Approval date: 2026-12-22
 - Related requirement: FR-02 `User Authentication` (`docs/requirements/requirement.md` §4) — "Support password recovery and reset"; FR-10 lists password reset as a transactional email.
 - Approved scope: the two endpoint paths and methods below; strict request DTOs; response envelopes, HTTP status codes, error codes, and exact neutral success message; reuse of the existing `authRateLimiter` with no dedicated rate-limit configuration; `PASSWORD_RESET_TOKEN_TTL_MINUTES` default `20`; `PASSWORD_RESET_URL` environment-configured URL with a localhost development default and a production non-localhost requirement; eligibility limited to `active` + `emailVerified` accounts; synchronous delivery through the existing `EmailSender` interface extended with `sendPasswordResetEmail` (no BullMQ workers, queues, or new email infrastructure); token-state behavior (send before persist; failed delivery writes no new token and preserves any previously valid token; a successful new request replaces the previous token; failures logged safely); clearing existing auth cookies on successful reset and issuing no new login cookies; a minimal reset email containing the reset URL and expiration information with no template engine or localization subsystem; and no database schema or index changes.
+
+**Owner decisions (2026-12-22):**
+- **Neutral forgot-password response:** Retain the approved response `"If an account exists for that email, a password reset email has been sent."` unchanged as an intentional privacy-preserving exception to the §6.1 rule about not claiming successful email delivery (which applies to registration and email verification). The same response must remain independent of account existence, eligibility, and email-delivery outcome.
+- **Forgot-password timing side channel:** The owner temporarily accepts the residual timing side-channel risk caused by synchronous email delivery for the MVP. No timing equalization, asynchronous delivery, queues, workers, or additional infrastructure are introduced; this is recorded as a deferred security improvement for future reassessment.
 
 #### 6.5.1 Request Password Reset
 
@@ -312,7 +316,7 @@ Unknown fields are rejected with the standard validation error.
 }
 ```
 
-The same neutral response is returned for a known eligible account, an unknown email, an ineligible account (pending, suspended, or not email-verified), and a configured-provider delivery failure or post-delivery rotation failure. The response does not confirm account existence, eligibility, or delivery outcome.
+The same neutral response is returned for a known eligible account, an unknown email, an ineligible account (pending, suspended, or not email-verified), and a configured-provider delivery failure or post-delivery rotation failure. The response does not confirm account existence, eligibility, or delivery outcome. This is an intentional privacy-preserving exception to §6.1, and the response remains independent of account existence, eligibility, and email-delivery outcome.
 
 **Error responses:**
 
@@ -333,9 +337,9 @@ When email delivery is not configured, the `503` response is returned **before a
 - After successful delivery, the replacement token hash/expiry is persisted conditionally on the account still being active and verified, replacing any previous token under the single-token policy. Rotation failures are logged safely without token values and do not change the neutral response.
 - The reset email carries the reset URL built from `PASSWORD_RESET_URL` with the token as the `token` query parameter and the expiration duration in minutes.
 - No database schema or index change was introduced; the existing fields, partial unique index, and sensitive-field redaction are reused.
-- Residual timing side channel: unknown or ineligible accounts return immediately after lookup, while eligible accounts wait for synchronous email delivery and conditional token rotation before receiving the same response body. Response-body neutrality is not timing resistance. This timing difference is an inherent residual risk of the approved synchronous-delivery contract; explicit project-owner risk acceptance or a timing-mitigation decision is required. Equalizing response timing or moving delivery off the request path requires explicit project-owner approval.
+- Residual timing side channel: unknown or ineligible accounts return immediately after lookup, while eligible accounts wait for synchronous email delivery and conditional token rotation before receiving the same response body. Response-body neutrality is not timing resistance. The owner temporarily accepts this residual risk for the MVP (2026-12-22); no timing equalization, asynchronous delivery, queues, workers, or additional infrastructure are introduced. This is recorded as a deferred security improvement for future reassessment.
 
-**Open contract wording conflict (project-owner decision required):** `docs/api/api-contract.md` §6.1 states, "Do not claim that an email was sent when delivery failed." The owner-approved §6.5 message is `"If an account exists for that email, a password reset email has been sent."`, and the approved neutral `202` behavior returns that same message for configured-provider delivery failure and post-delivery rotation failure. These statements conflict. The implementation preserves the explicitly approved §6.5 message unchanged; no wording change has been made. The project owner must decide whether to (a) keep the §6.5 message and clarify that the §6.1 rule applies only to registration/verification, or (b) change the approved §6.5 message/wording so the response does not claim delivery on failure (which would change the approved contract).
+**Owner resolution of the §6.1 wording conflict (2026-12-22):** The §6.1 rule about not claiming successful email delivery applies to registration and email-verification flows. The forgot-password message in §6.5 is an intentional privacy-preserving exception; it is retained unchanged and remains independent of account existence, eligibility, and email-delivery outcome.
 
 #### 6.5.2 Reset Password
 
