@@ -1,0 +1,41 @@
+{
+  "name": "oibsip-pizza-ordering-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OIBSIP full-stack online pizza ordering system monorepo",
+  "workspaces": [
+    "apps/client/*",
+    "apps/server",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@oibsip/api",
+    "start:api": "npm run start --workspace=@oibsip/api",
+    "build:api": "npm run build --workspace=@oibsip/api",
+    "typecheck:api": "npm run typecheck --workspace=@oibsip/api",
+    "dev:customer": "npm run dev --workspace=@oibsip/customer-web",
+    "build:customer": "npm run build --workspace=@oibsip/customer-web",
+    "typecheck:customer": "npm run typecheck --workspace=@oibsip/customer-web",
+    "dev:admin": "npm run dev --workspace=@oibsip/admin-web",
+    "build:admin": "npm run build --workspace=@oibsip/admin-web",
+    "typecheck:admin": "npm run typecheck --workspace=@oibsip/admin-web",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:integration": "npm run test:integration --workspace=@oibsip/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.1",
+    "typescript-eslint": "^8.77.0"
+  }
+}
