@@ -106,7 +106,10 @@ describe('User persistence', () => {
         'verifyEmailByTokenHash',
         'findPendingVerificationRecoveryTargetByEmail',
         'rotatePendingVerificationTokenByEmail',
-        'deletePendingUnverifiedUser'
+        'deletePendingUnverifiedUser',
+        'findPasswordResetTargetByEmail',
+        'rotatePasswordResetTokenByEmail',
+        'consumePasswordResetTokenAndUpdatePassword'
       ])
     );
   });

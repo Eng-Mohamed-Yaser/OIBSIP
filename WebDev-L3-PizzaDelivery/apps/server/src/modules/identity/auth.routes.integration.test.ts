@@ -6,7 +6,11 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { connectDatabase, disconnectDatabase } from '../../infrastructure/database/connect.js';
 import { cleanupMongoTestDatabase } from '../../test/integration-helpers.js';
-import type { EmailSender, VerificationEmailMessage } from './email/email-sender.js';
+import type {
+  EmailSender,
+  PasswordResetEmailMessage,
+  VerificationEmailMessage
+} from './email/email-sender.js';
 import { UserModel } from './models/user.model.js';
 import { argon2PasswordHasher } from './security/password.js';
 import { hashVerificationToken } from './security/verification-token.js';
@@ -17,6 +21,7 @@ type EmailSendHandler = (message: VerificationEmailMessage, attemptNumber: numbe
 class CapturingEmailSender implements EmailSender {
   messages: VerificationEmailMessage[] = [];
   attempted: VerificationEmailMessage[] = [];
+  passwordResetMessages: PasswordResetEmailMessage[] = [];
   failure: unknown = null;
   sendHandler: EmailSendHandler | null = null;
 
@@ -35,9 +40,17 @@ class CapturingEmailSender implements EmailSender {
     this.messages.push({ ...message });
   }
 
+  async sendPasswordResetEmail(message: PasswordResetEmailMessage): Promise<void> {
+    if (this.failure) {
+      throw this.failure;
+    }
+    this.passwordResetMessages.push({ ...message });
+  }
+
   reset(): void {
     this.messages = [];
     this.attempted = [];
+    this.passwordResetMessages = [];
     this.failure = null;
     this.sendHandler = null;
   }

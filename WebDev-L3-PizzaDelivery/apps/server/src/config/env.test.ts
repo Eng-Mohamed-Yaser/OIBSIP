@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_PASSWORD_RESET_URL,
   DEVELOPMENT_JWT_ACCESS_SECRET,
   ENV_EXAMPLE_JWT_ACCESS_PLACEHOLDER,
   envSchema
@@ -33,13 +34,51 @@ describe('environment validation', () => {
     expect(result.success).toBe(false);
   });
 
-  it('accepts a strong production JWT secret', () => {
+  it('accepts a strong production JWT secret with a non-localhost reset URL', () => {
     const result = envSchema.safeParse({
       NODE_ENV: 'production',
-      JWT_ACCESS_SECRET: 'a-production-secret-that-is-long-enough-for-hs256'
+      JWT_ACCESS_SECRET: 'a-production-secret-that-is-long-enough-for-hs256',
+      PASSWORD_RESET_URL: 'https://app.example.com/reset-password'
     });
 
     expect(result.success).toBe(true);
+  });
+
+  it('defaults password reset configuration to the development URL and a 20 minute TTL', () => {
+    const parsed = envSchema.parse({});
+
+    expect(parsed.PASSWORD_RESET_URL).toBe(DEFAULT_PASSWORD_RESET_URL);
+    expect(parsed.PASSWORD_RESET_TOKEN_TTL_MINUTES).toBe(20);
+  });
+
+  it('rejects a localhost password reset URL in production', () => {
+    for (const resetUrl of [
+      'http://localhost:5173/reset-password',
+      'http://127.0.0.1:5173/reset-password'
+    ]) {
+      const result = envSchema.safeParse({
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'a-production-secret-that-is-long-enough-for-hs256',
+        PASSWORD_RESET_URL: resetUrl
+      });
+
+      expect(result.success).toBe(false);
+      if (result.success) continue;
+      expect(result.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ['PASSWORD_RESET_URL'],
+            message: 'PASSWORD_RESET_URL must be set to the configured frontend URL in production'
+          })
+        ])
+      );
+    }
+  });
+
+  it('validates the password reset TTL range', () => {
+    expect(envSchema.safeParse({ PASSWORD_RESET_TOKEN_TTL_MINUTES: '0' }).success).toBe(false);
+    expect(envSchema.safeParse({ PASSWORD_RESET_TOKEN_TTL_MINUTES: '1441' }).success).toBe(false);
+    expect(envSchema.parse({ PASSWORD_RESET_TOKEN_TTL_MINUTES: '30' }).PASSWORD_RESET_TOKEN_TTL_MINUTES).toBe(30);
   });
 
   it('validates trusted-proxy hop configuration with a safe disabled default', () => {
