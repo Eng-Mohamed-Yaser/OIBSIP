@@ -1,0 +1,284 @@
+# Phase 3 - Backend Foundation & Project Setup
+
+**Status:** Foundation validated  
+**Development branch:** `development`  
+**Runtime baseline:** Node.js 22+ and npm 10+  
+**No business modules implemented in this phase**
+
+## 1. Workspace Decisions
+
+- Monorepo managed with npm workspaces (`apps/client/*`, `apps/server`, `packages/*`).
+- TypeScript is used across the API and both frontend applications.
+- Applications: `apps/server` (API), `apps/client/customer` (Customer), `apps/client/admin` (Admin).
+- Shared workspace packages: `packages/shared-types`, `packages/api-contracts`, `packages/shared-config`.
+- Backend module style: modular monolith.
+- API response envelope: `{ success, message, data }`.
+- Approved requirements, system architecture, and database decisions remain unchanged.
+
+## 2. Final Project Structure
+
+```text
+WebDev-L3-PizzaDelivery/
+├── apps/
+│   ├── client/
+│   │   ├── admin/
+│   │   │   ├── src/
+│   │   │   │   ├── config/env.ts
+│   │   │   │   ├── App.tsx
+│   │   │   │   ├── main.tsx
+│   │   │   │   ├── style.css
+│   │   │   │   └── vite-env.d.ts
+│   │   │   ├── .env.example
+│   │   │   ├── index.html
+│   │   │   ├── package.json
+│   │   │   ├── tsconfig.json
+│   │   │   └── vite.config.ts
+│   │   └── customer/
+│   │       ├── src/
+│   │       │   ├── config/env.ts
+│   │       │   ├── App.tsx
+│   │       │   ├── main.tsx
+│   │       │   ├── style.css
+│   │       │   └── vite-env.d.ts
+│   │       ├── .env.example
+│   │       ├── index.html
+│   │       ├── package.json
+│   │       ├── tsconfig.json
+│   │       └── vite.config.ts
+│   └── server/
+│       ├── src/
+│       │   ├── config/{env.ts,logger.ts}
+│       │   ├── infrastructure/
+│       │   │   ├── database/connect.ts
+│       │   │   ├── queues/index.ts
+│       │   │   └── redis/client.ts
+│       │   ├── middleware/{error-handler.ts,not-found.ts,rate-limit.ts,validate.ts}
+│       │   ├── modules/health/{health.routes.ts,health.routes.test.ts}
+│       │   ├── shared/errors/app-error.ts
+│       │   ├── app.ts
+│       │   └── server.ts
+│       ├── .env.example
+│       ├── README.md
+│       ├── package.json
+│       ├── tsconfig.json
+│       └── vitest.config.ts
+├── packages/
+│   ├── api-contracts/{src/index.ts,package.json}
+│   ├── shared-config/{src/index.ts,package.json}
+│   └── shared-types/{src/index.ts,package.json}
+├── Docs/
+│   ├── architecture/system-architecture.txt
+│   ├── database/{database-design.md,database-schema.md,database-validation.txt}
+│   ├── phase-3/backend-foundation.md
+│   └── requirements/requirement.md
+├── .gitignore
+├── .npmrc
+├── eslint.config.mjs
+├── package-lock.json
+├── package.json
+├── README.md
+└── tsconfig.base.json
+```
+
+Generated `dist/` folders and `node_modules/` are not committed.
+
+## 3. Configuration Decisions
+
+### 3.1 TypeScript
+
+- Root `tsconfig.base.json` holds shared strict compiler options.
+- All three applications extend `tsconfig.base.json`.
+- The API uses `module`/`moduleResolution` set to `NodeNext`; both frontends use `moduleResolution: "bundler"` and `jsx: "react-jsx"`.
+- Shared workspace packages export TypeScript source from `src/index.ts`; they are consumed inside the workspace by TypeScript, Vite, and Node 24 type stripping. They are not published packages.
+
+### 3.2 React Compiler
+
+- `babel-plugin-react-compiler` (`^1.0.0`) is a devDependency of both `@oibsip/customer-web` and `@oibsip/admin-web`.
+- Both `vite.config.ts` files configure it through `@vitejs/plugin-react`:
+
+```ts
+react({
+  babel: {
+    plugins: [['babel-plugin-react-compiler', { target: '19' }]]
+  }
+})
+```
+
+- React Compiler is active in development and production builds. This was verified by inspecting Vite-transformed modules (compiler runtime import and `_c(...)` memo cache calls) and by confirming both production bundles include the React Compiler memo cache runtime.
+
+### 3.3 Frontend Routing, Environment, and Ports
+
+- Both applications use `react-router-dom` with a minimal `BrowserRouter` foundation:
+  - `/` renders the existing foundation placeholder.
+  - `*` renders a minimal not-found placeholder.
+  - No business pages are implemented.
+- Each application has `.env.example`, `src/vite-env.d.ts`, and `src/config/env.ts`.
+- `VITE_API_BASE_URL` defaults to `http://localhost:4000/api/v1`, must use `http:` or `https:`, and has trailing slashes removed.
+- Fixed dev ports match the API CORS defaults: Customer `5173`, Admin `5174` (`strictPort: true`). Preview ports are `4173` and `4174`.
+
+### 3.4 API Foundation
+
+- Express application and HTTP server lifecycle are separated.
+- Environment variables are parsed and validated with Zod; invalid configuration exits immediately.
+- Helmet security headers are enabled.
+- CORS uses an explicit origin allow-list (`CLIENT_ORIGINS`).
+- JSON and URL-encoded request bodies have size limits.
+- Pino structured HTTP/application logging is configured with sensitive-field redaction.
+- Global API rate limiting is configured with `express-rate-limit` and returns the standard error envelope with HTTP 429.
+- Centralized application, validation, and unexpected-error handling is configured.
+- A standard 404 response envelope is configured.
+- MongoDB connection lifecycle is isolated behind infrastructure functions.
+- Redis connection lifecycle is isolated behind infrastructure functions.
+- BullMQ queue names and queue instances are centralized for email, notifications, and outbox processing.
+- Graceful shutdown closes the HTTP server, queues, MongoDB, and Redis.
+- Health endpoints distinguish liveness from dependency readiness.
+- API tests use Vitest and Supertest and cover liveness, readiness when dependencies are disconnected, the standard 404 envelope, and rate-limit enforcement.
+
+### 3.5 Shared Packages
+
+- `@oibsip/shared-types`: type-only exports (`UserRole`, `AccountStatus`, `ProductType`, `MeasurementUnit`, `ApiResponse`).
+- `@oibsip/api-contracts`: type-only exports (`HealthCheckResponse`).
+- `@oibsip/shared-config`: runtime development defaults (`DEFAULT_API_PORT`, `DEFAULT_API_PREFIX`, `DEFAULT_CUSTOMER_DEV_PORT`, `DEFAULT_ADMIN_DEV_PORT`, `DEFAULT_CLIENT_ORIGINS`).
+- All three declare workspace exports and resolve from both frontend and API TypeScript probes.
+
+### 3.6 Linting
+
+- Root ESLint flat config (`eslint.config.mjs`) uses `@eslint/js`, `typescript-eslint`, `eslint-plugin-react-hooks` (`recommended-latest`), and `eslint-plugin-react-refresh` (`vite` rules).
+- `@typescript-eslint/no-unused-vars` allows underscore-prefixed unused arguments, required for Express error middleware signatures.
+
+## 4. Required Environment Variables
+
+### API (`apps/server/.env.example`)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `NODE_ENV` | `development` | `development`, `test`, or `production` |
+| `PORT` | `4000` | API port |
+| `API_PREFIX` | `/api/v1` | Route prefix |
+| `CLIENT_ORIGINS` | `http://localhost:5173,http://localhost:5174` | Comma-separated CORS allow-list |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/oibsip_pizza?replicaSet=rs0` | Replica set required for transaction workflows |
+| `REDIS_URL` | `redis://127.0.0.1:6379` | Redis connection string |
+| `LOG_LEVEL` | `debug` | Pino log level |
+| `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window (15 minutes) |
+| `RATE_LIMIT_MAX` | `300` | Requests allowed per window per client |
+
+### Frontends (`apps/client/customer/.env.example`, `apps/client/admin/.env.example`)
+
+| Variable | Default | Notes |
+|---|---|---|
+| `VITE_API_BASE_URL` | `http://localhost:4000/api/v1` | Must be an `http:` or `https:` URL |
+
+Copy each `.env.example` to `.env` in the same directory. Never commit `.env` files or secrets.
+
+## 5. Available Scripts
+
+### Root (`WebDev-L3-PizzaDelivery/`)
+
+| Script | Purpose |
+|---|---|
+| `npm run dev:api` | Start API in watch mode (port 4000) |
+| `npm run start:api` | Run built API (`apps/server/dist/server.js`) |
+| `npm run build:api` | Build API |
+| `npm run typecheck:api` | Type-check API |
+| `npm run dev:customer` | Start Customer app (port 5173) |
+| `npm run build:customer` | Build Customer app |
+| `npm run typecheck:customer` | Type-check Customer app |
+| `npm run dev:admin` | Start Admin app (port 5174) |
+| `npm run build:admin` | Build Admin app |
+| `npm run typecheck:admin` | Type-check Admin app |
+| `npm run lint` | Lint the monorepo with ESLint |
+| `npm run lint:fix` | Lint and apply automatic fixes |
+| `npm run typecheck` | Type-check every workspace |
+| `npm run build` | Build every workspace |
+| `npm run test` | Run tests in every workspace |
+| `npm run test:integration` | Run API integration tests (requires local MongoDB replica set and Redis) |
+
+### Workspace Scripts
+
+- API (`apps/server`): `dev`, `build`, `start`, `typecheck`, `test`, `test:watch`.
+- Customer (`apps/client/customer`): `dev`, `preview`, `build`, `typecheck`.
+- Admin (`apps/client/admin`): `dev`, `preview`, `build`, `typecheck`.
+
+## 6. How to Run Each Application
+
+Install dependencies from the project root:
+
+```bash
+npm install
+```
+
+### API
+
+```bash
+cp apps/server/.env.example apps/server/.env   # adjust local values
+npm run dev:api                                # development
+npm run build:api && npm run start:api         # production build
+```
+
+MongoDB (replica set for transactions) and Redis must be reachable for the API process to start, because startup connects to both before listening.
+
+### Customer Application
+
+```bash
+cp apps/client/customer/.env.example apps/client/customer/.env   # optional; defaults are safe for local development
+npm run dev:customer                                              # http://localhost:5173
+npm run build:customer
+```
+
+### Admin Application
+
+```bash
+cp apps/client/admin/.env.example apps/client/admin/.env   # optional; defaults are safe for local development
+npm run dev:admin                                          # http://localhost:5174
+npm run build:admin
+```
+
+## 7. Health Endpoints
+
+- `GET /api/v1/health/live` - process liveness; does not require external dependencies.
+- `GET /api/v1/health/ready` - readiness; returns HTTP 503 if MongoDB or Redis is unavailable.
+- `GET /api/v1/health` - aggregate dependency health.
+
+Readiness reports only MongoDB and Redis connectivity. It does not verify Razorpay, email-provider, or worker-level functionality.
+
+## 8. Verification Results
+
+Executed on `development` from `WebDev-L3-PizzaDelivery/`:
+
+| Check | Result |
+|---|---|
+| `npm install` / workspace resolution (`npm ls --workspaces --depth=0`) | Passed; all six workspaces linked |
+| `npm run lint` | Passed with no errors or warnings |
+| `npm run typecheck` | Passed for `@oibsip/api`, `@oibsip/customer-web`, `@oibsip/admin-web` |
+| `npm test` | Passed: 2 test files, 4 tests (liveness, readiness when disconnected, 404 envelope, rate limit 429) |
+| `npm run build` | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
+| React Compiler activation | Verified in both apps via Vite-transformed `App.tsx` (compiler runtime + `_c` memo cache) and production bundle inspection |
+| Frontend dev-server smoke check | Both apps returned HTTP 200 for `/`, SPA fallback route, and `/src/App.tsx`; compiler output present |
+| Shared package resolution | Node ESM imports resolved all three; TypeScript probes passed from both Customer and API contexts |
+| Invalid API environment (`NODE_ENV=invalid`) | Exited with status 1 and printed the Zod validation error (fail-fast behavior) |
+| MongoDB connectivity (`127.0.0.1:27017`) | Unavailable: `ECONNREFUSED 127.0.0.1:27017` |
+| Redis connectivity (`127.0.0.1:6379`) | Unavailable: `ECONNREFUSED 127.0.0.1:6379` |
+| Docker service startup | Not possible: Docker daemon is not running in this environment |
+
+Because MongoDB and Redis were unavailable, live API startup, live readiness checks against running services, and integration tests against replica-set MongoDB and Redis were **not** executed during initial foundation validation. Health-endpoint behavior was validated through the Supertest suite instead.
+
+> **Phase 3.1 update:** Local MongoDB replica set and Redis-compatible infrastructure were verified, dependency audit findings were reviewed, backend lifecycle behavior was hardened, and integration tests were added. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for current results and remaining limitations.
+
+## 9. Known Limitations and Unresolved Issues
+
+- MongoDB and Redis are unavailable locally, so integration tests and live API startup/graceful-shutdown verification against real connections remain pending.
+- Socket.IO initialization is deferred until the real JWT authentication and socket authorization boundary exists; do not expose unauthenticated order events.
+- Worker processors and retry/backoff/dead-letter policies are deferred until event contracts are finalized.
+- Request correlation IDs are not yet implemented. Feature-specific rate limits for authentication and other sensitive endpoints should be added with the Identity & Access module; only a global baseline limiter exists now.
+- Centralized request schemas for feature endpoints are not yet defined (the validation middleware is in place).
+- `npm audit` reports 9 vulnerabilities in the dependency tree (4 moderate, 1 high, 4 critical). No automatic or forced upgrades were applied during foundation validation.
+- npm warns that install scripts for `esbuild` and `msgpackr-extract` are not covered by allowScripts; builds and tests succeeded regardless.
+- No business modules or business pages are implemented.
+
+## 10. Next Implementation Sequence
+
+1. Review and commit the validated foundation on `development`.
+2. Implement Identity & Access models and services from the approved database contract (separate task; not started here).
+3. Add JWT access-token verification and refresh-session rotation/reuse detection.
+4. Initialize Socket.IO with authenticated connection middleware after the identity boundary exists.
+5. Add feature-specific rate limits and centralized request schemas as endpoints are introduced.

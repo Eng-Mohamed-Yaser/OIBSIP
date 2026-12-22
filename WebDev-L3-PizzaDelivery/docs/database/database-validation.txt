@@ -1,0 +1,224 @@
+DATABASE DESIGN VALIDATION
+Online Pizza Ordering System
+Phase 2 — Database Design
+Status: Groups 1–6 Approved
+
+============================================================
+1. VALIDATION SCOPE
+============================================================
+
+This document records cross-collection validation rules and review gates.
+All six groups are approved as the implementation baseline. This document records validation rules; it does not replace automated schema and integration tests.
+
+Approved groups:
+- Group 1: users, refreshSessions
+- Group 2: categories, products, ingredients, recipes
+- Group 3: carts
+- Group 4: orders, payments, webhookEvents
+- Group 5: inventoryReservations, inventoryTransactions
+- Group 6: notifications, outboxEvents
+
+============================================================
+2. GLOBAL DATA RULES
+============================================================
+
+2.1 Identifiers and references
+- MongoDB ObjectId is used for document identifiers and references.
+- MongoDB does not enforce foreign keys; the Backend validates references.
+- Critical multi-document state changes use MongoDB transactions.
+- Production MongoDB must run as a replica set or sharded cluster for transactions.
+
+2.2 Monetary values
+- All persisted money values are integer EGP minor units (piastres).
+- Never persist money as IEEE-754 floating-point values.
+- Product prices, discounts, ingredient add-ons, cart totals, order totals, and payment amounts use the same unit.
+- Convert to the provider's required major-unit representation only at the Razorpay boundary.
+- Validate amount and currency again when processing provider callbacks/webhooks.
+
+2.3 Quantities and units
+- Supported ingredient units: piece, gram, milliliter.
+- Recipe, inventory, and customization quantities must use the ingredient's configured unit.
+- Reject incompatible units; do not silently convert or round.
+- Quantity precision and category-specific bounds must be enforced by Backend validation.
+
+============================================================
+3. GROUP 1 — IDENTITY & ACCESS VALIDATION
+============================================================
+
+users
+- Unique normalized email.
+- firstName and lastName required.
+- role is customer or admin.
+- Public registration always assigns customer.
+- status is pending, active, or suspended.
+- emailVerified defaults false.
+- Verification/reset tokens are hashed, expiring, and single-use.
+- Suspended and pending/unverified accounts are restricted according to authentication policy.
+- Password changes revoke active refresh sessions.
+
+refreshSessions
+- tokenHash unique; raw refresh token never stored.
+- familyId groups rotation lineage.
+- Rotation consumes/revokes the previous session and creates its replacement atomically.
+- consumedAt records token consumption.
+- Reuse of a consumed token revokes the affected family.
+- revocationReason uses the approved enum.
+- expiresAt is checked by application logic.
+- cleanupAt is the TTL cleanup field; do not TTL-delete directly on expiresAt.
+- Retention duration must be configured before enabling the TTL index.
+
+Indexes
+- users: unique email; role/status query index; partial token-hash indexes as appropriate.
+- refreshSessions: unique tokenHash; userId/createdAt; familyId; expiresAt ordinary index; cleanupAt TTL.
+
+============================================================
+4. GROUP 2 — CATALOG & RECIPE VALIDATION
+============================================================
+
+categories
+- Bilingual name required.
+- slug unique and normalized.
+- sortOrder is a non-negative integer.
+- Referenced categories are deactivated, not deleted.
+
+products
+- type is ready_made or customizable; no isCustomizable duplicate field.
+- categoryId must reference an existing category.
+- basePrice is a positive integer in EGP minor units.
+- flags are classification only and do not activate discounts.
+- Discount configuration is independently validated.
+- Every sellable product references an active recipe belonging to that product.
+- Deactivate products instead of deleting historical references.
+
+ingredients
+- category is base, sauce, cheese, vegetable, or meat.
+- unit is piece, gram, or milliliter.
+- stockQuantity >= 0.
+- reservedQuantity >= 0 and <= stockQuantity.
+- lowStockThreshold >= 0.
+- pricing.unit must equal ingredient.unit.
+- pricing.unitQuantity > 0.
+- pricing.price is a non-negative integer in EGP minor units.
+- Customer-selected quantity must be positive. The current design assumes multiples of pricing.unitQuantity; confirm this increment rule during Pizza Builder validation.
+- Add-on price = selected quantity / pricing.unitQuantity * pricing.price.
+- Every physical stock adjustment is recorded in the inventory ledger.
+
+recipes
+- version is a positive integer and unique per product.
+- Ingredient list is non-empty.
+- Every ingredient reference exists and uses the ingredient's configured unit.
+- Ingredient quantities are positive.
+- Duplicate ingredient IDs are consolidated.
+- Recipe versions are immutable.
+- At most one active recipe exists per product.
+- Recipe activation and products.activeRecipeId update occur in one transaction.
+
+Indexes
+- categories: unique slug; isActive/sortOrder.
+- products: unique slug; categoryId/isAvailable; type/isAvailable; activeRecipeId.
+- ingredients: category/isAvailable.
+- recipes: unique productId/version; unique partial productId for isActive=true.
+
+============================================================
+5. GROUP 3 — CART VALIDATION
+============================================================
+
+- One persistent cart per authenticated user; userId unique.
+- Guest carts are not supported.
+- Cart quantity is a positive integer.
+- Cart does not reserve inventory.
+- Ready-made products cannot contain custom selections.
+- Customizable products support remove, add, and replace operations.
+- A replacement pairs a removed base-recipe ingredient with an added ingredient.
+- Selected ingredient quantity and unit are validated against the ingredient and pricing increment.
+- Customization cannot mutate the underlying recipe.
+- Backend calculates cached unitPrice and lineTotal.
+- Checkout recalculates every price and validates availability again.
+- If the quote changes, customer confirmation is required before order creation.
+- Identical cart items merge; meaningful differences in product, recipe version, removed/added ingredients, quantities, units, or replacement mapping prevent merging.
+- Canonical comparison sorts identifier-based selections before comparing.
+- Cart version increments on every successful mutation.
+- Optimistic concurrency prevents lost updates.
+
+Indexes
+- carts: unique userId; updatedAt descending query index.
+
+============================================================
+6. CROSS-COLLECTION INVARIANTS
+============================================================
+
+- Product.activeRecipeId must point to a recipe whose productId matches the product.
+- Active recipe uniqueness is enforced with a unique partial index.
+- Recipe ingredient units must match Ingredient.unit.
+- Cart item recipeId/productId relationship must be validated.
+- Cart customization ingredient references must exist and be eligible for the selected product.
+- Cart pricing snapshots are informational/cache data only; checkout is authoritative.
+- Historical orders contain immutable snapshots and must not depend on mutable product/recipe documents.
+- Inventory balances must be reconciled against immutable inventory transaction records.
+- Outbox event delivery must be idempotent and durable.
+
+============================================================
+7. REQUIRED TEST SCENARIOS BEFORE IMPLEMENTATION SIGN-OFF
+============================================================
+
+Identity:
+- Duplicate email with case differences is rejected.
+- Public registration cannot assign admin role.
+- Expired, revoked, or reused refresh tokens are rejected.
+- Reuse revokes the relevant token family.
+- Password reset revokes active sessions.
+
+Catalog and recipes:
+- Duplicate slug is rejected.
+- Invalid discount amount/date range is rejected.
+- Product cannot reference another product's recipe.
+- Second active recipe for the same product is rejected.
+- Recipe version cannot be mutated after creation.
+- Recipe quantity with mismatched unit is rejected.
+- Product type and active recipe requirements are enforced.
+
+Ingredient pricing:
+- Zero/negative increment is rejected.
+- Pricing unit mismatch is rejected.
+- Invalid quantity increment is rejected.
+- Add-on price is calculated using integer minor units without floating-point drift.
+
+Cart:
+- Unauthenticated cart access is rejected.
+- Second cart for the same user is rejected.
+- Ready-made item with customization is rejected.
+- Customizable item with invalid ingredient is rejected.
+- Replacement without a matching removed base ingredient is rejected.
+- Identical items merge.
+- Different quantities or replacement mappings do not merge.
+- Concurrent updates do not silently overwrite each other.
+- Checkout recalculates price and rejects stale/invalid configuration.
+
+============================================================
+8. APPROVAL STATUS AND IMPLEMENTATION VALIDATION
+============================================================
+
+All six database groups are approved as the implementation baseline:
+- Group 1: Identity & Access.
+- Group 2: Catalog & Recipes.
+- Group 3: Cart.
+- Group 4: Orders & Payments.
+- Group 5: Inventory Operations.
+- Group 6: Notifications & Outbox Infrastructure.
+
+Approval does not waive implementation validation. Before production readiness,
+all schemas, indexes, transaction boundaries, idempotency guarantees, and failure
+recovery paths must be verified through automated and integration tests.
+
+The MVP uses a single admin role. Authorization is implemented through
+centralized permission policies rather than hardcoded role checks throughout
+the application.
+
+============================================================
+
+The following are not approved by this validation document:
+- Group 4: order lifecycle, payment state machine, webhook event schema.
+- Group 5: reservation lifecycle, inventory transaction types and idempotency.
+- Group 6: notification lifecycle, outbox event state/retry/retention policy.
+
+These groups require separate walkthroughs and explicit user approval.

@@ -1,0 +1,1104 @@
+# System Architecture
+
+**Project:** Online Pizza Ordering System  
+**Document:** System Architecture & Technical Design  
+**Version:** 1.0  
+**Status:** Approved  
+**Architecture Style:** Modular Monolith  
+**Repository Strategy:** Monorepo  
+**Development Branch:** `development`
+
+---
+
+## 1. Architecture Overview
+
+### 1.1 Purpose
+
+This document defines the technical architecture of the Online Pizza Ordering System.
+
+It establishes the system components, architectural boundaries, responsibilities, communication patterns, and infrastructure decisions before implementation.
+
+The system consists of three independently organized applications within a single repository:
+
+1. Customer Website.
+2. Admin Dashboard.
+3. Backend API.
+
+The architecture follows a Modular Monolith approach for the Backend, with feature-based frontend applications.
+
+### 1.2 Architectural Goals
+
+- Maintain clear separation of responsibilities.
+- Ensure secure authentication and authorization.
+- Support independent development of frontend applications.
+- Keep business logic isolated from HTTP and database concerns.
+- Maintain data consistency across orders, payments, and inventory.
+- Support real-time order tracking.
+- Support asynchronous background processing.
+- Enable future scalability without introducing premature distributed-system complexity.
+
+---
+
+## 2. Technology Stack
+
+| Layer | Technology | Responsibility |
+|---|---|---|
+| Customer Frontend | React + TypeScript | Customer experience |
+| Admin Frontend | React + TypeScript | Administration interface |
+| Build Tool | Vite | Frontend development and builds |
+| Monorepo Package Manager | npm Workspaces | Dependency and workspace management |
+| Routing | React Router | Application navigation |
+| Styling | Tailwind CSS | UI styling |
+| Backend | Node.js + Express.js | REST API |
+| Language | TypeScript | Type safety |
+| Database | MongoDB | Primary persistent storage |
+| ODM | Mongoose | Database modeling |
+| Real-Time | Socket.IO | Live order updates |
+| Job Queue | BullMQ | Background job processing |
+| Queue Storage | Redis | Job storage and coordination |
+| Payment | Razorpay | Payment processing |
+| Email | Email Provider | Transactional notifications |
+
+All application code will use TypeScript.
+
+---
+
+## 3. Repository Architecture
+
+### 3.1 Monorepo Decision
+
+The project will use a Monorepo structure.
+
+A single Git repository will contain all applications and shared packages.
+
+This provides:
+
+- Centralized version control.
+- Consistent development tooling.
+- Shared TypeScript configurations.
+- Reusable packages.
+- Coordinated dependency management.
+- Simplified integration between applications.
+
+### 3.2 Repository Structure
+
+```text
+WebDev-L3-PizzaDelivery/
+│
+├── apps/
+│   ├── client/
+│   │   ├── admin/
+│   │   └── customer/
+│   └── server/
+│
+├── packages/
+│   ├── shared-types/
+│   ├── api-contracts/
+│   └── shared-config/
+│
+├── Docs/
+│   ├── requirements/
+│   ├── architecture/
+│   ├── database/
+│   └── phase-3/
+│
+├── .gitignore
+├── package.json
+├── package-lock.json
+├── tsconfig.base.json
+└── README.md
+```
+
+### 3.3 Application Boundaries
+
+Each application has an independent responsibility.
+
+| Application | Responsibility |
+|---|---|
+| customer-web | Customer-facing website |
+| admin-web | Administrative dashboard |
+| api | Backend business logic and data access |
+| shared-types | Shared TypeScript types |
+| api-contracts | Shared API request and response contracts |
+| shared-config | Shared tooling configurations |
+| shared-ui | Reusable UI components where appropriate |
+
+Shared packages must not create unnecessary coupling between applications.
+
+The Frontend must never import Backend repositories, database models, secrets, or internal business logic.
+
+### 3.4 Independent Frontend Applications
+
+The Customer Website and Admin Dashboard will be separate React applications.
+
+Each application has:
+
+- Its own entry point.
+- Its own routing configuration.
+- Its own application layout.
+- Its own feature modules.
+- Its own access-control presentation.
+- Its own build output.
+- Its own environment configuration.
+
+They may share UI components, TypeScript types, and API contracts through workspace packages.
+
+Both applications communicate with the same Backend API.
+
+---
+
+## 4. High-Level System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Frontend Applications"]
+        Customer["Customer Website<br/>React + TypeScript"]
+        Admin["Admin Dashboard<br/>React + TypeScript"]
+    end
+
+    subgraph Backend["Backend Application"]
+        API["Express REST API"]
+
+        subgraph Modules["Business Modules"]
+            Identity["Identity & Access"]
+            Catalog["Catalog"]
+            Customization["Customization"]
+            Cart["Cart"]
+            Orders["Orders"]
+            Payments["Payments"]
+            Inventory["Inventory"]
+            Notifications["Notifications"]
+            Dashboard["Dashboard"]
+        end
+
+        Socket["Socket.IO Server"]
+        Workers["Background Workers"]
+    end
+
+    DB[("MongoDB")]
+    Redis[("Redis")]
+    Razorpay["Razorpay"]
+    Email["Email Provider"]
+
+    Customer --> API
+    Admin --> API
+
+    Customer <-->|Authenticated Events| Socket
+    Admin <-->|Authorized Events| Socket
+
+    API --> Modules
+    API --> DB
+
+    Modules --> Socket
+    Modules --> Redis
+    Workers --> Redis
+    Workers --> DB
+    Workers --> Email
+
+    Payments --> Razorpay
+```
+
+### 4.1 Communication Protocols
+
+| Communication | Protocol |
+|---|---|
+| Frontend to Backend | HTTPS REST |
+| Real-Time Updates | Secure Socket.IO connection |
+| Backend to MongoDB | Mongoose |
+| Backend to Redis | Redis client |
+| Payment Integration | Razorpay API |
+| Email Delivery | Provider integration |
+
+---
+
+## 5. Frontend Architecture
+
+### 5.1 Architectural Style
+
+Both frontend applications will follow Feature-Based Architecture.
+
+Each feature owns its components, hooks, API integration, types, and feature-specific logic.
+
+### 5.2 Customer Website Structure
+
+```text
+apps/client/customer/src/
+│
+├── app/
+│   ├── router/
+│   ├── providers/
+│   └── layouts/
+│
+├── features/
+│   ├── auth/
+│   ├── catalog/
+│   ├── pizza-builder/
+│   ├── cart/
+│   ├── checkout/
+│   ├── orders/
+│   ├── tracking/
+│   └── profile/
+│
+├── components/
+│   ├── ui/
+│   └── shared/
+│
+├── services/
+│   ├── api/
+│   └── socket/
+│
+├── hooks/
+├── i18n/
+├── theme/
+├── utils/
+├── types/
+└── main.tsx
+```
+
+### 5.3 Admin Dashboard Structure
+
+```text
+apps/client/admin/src/
+│
+├── app/
+│   ├── router/
+│   ├── providers/
+│   └── layouts/
+│
+├── features/
+│   ├── auth/
+│   ├── dashboard/
+│   ├── products/
+│   ├── categories/
+│   ├── ingredients/
+│   ├── inventory/
+│   ├── orders/
+│   └── notifications/
+│
+├── components/
+│   ├── ui/
+│   └── shared/
+│
+├── services/
+│   └── api/
+│
+├── hooks/
+├── i18n/
+├── theme/
+├── utils/
+├── types/
+└── main.tsx
+```
+
+### 5.4 Frontend Responsibilities
+
+Both applications must implement:
+
+- Centralized API communication.
+- Consistent error handling.
+- Reusable UI components.
+- Feature-based organization.
+- Responsive layouts.
+- Accessible interfaces.
+- Loading and error states.
+- Authentication state handling.
+- Protected frontend routes.
+
+Frontend access control is a usability mechanism, not a security boundary.
+
+The Backend remains responsible for enforcing all authorization rules.
+
+---
+
+## 6. Backend Architecture
+
+### 6.1 Architecture Style
+
+The Backend will use a Modular Monolith with Layered Module Structure.
+
+All modules run within one Backend application and share the same deployment boundary.
+
+However, each module maintains clear responsibilities and exposes controlled interfaces to other modules.
+
+This approach avoids premature microservices complexity while preserving maintainability and modularity.
+
+### 6.2 Backend Structure
+
+```text
+apps/server/src/
+│
+├── config/
+│
+├── infrastructure/
+│   ├── database/
+│   ├── redis/
+│   ├── queue/
+│   ├── email/
+│   ├── payment/
+│   ├── socket/
+│   └── jobs/
+│
+├── shared/
+│   ├── errors/
+│   ├── middleware/
+│   ├── security/
+│   ├── validation/
+│   ├── logging/
+│   └── utils/
+│
+├── modules/
+│   ├── identity/
+│   ├── catalog/
+│   ├── customization/
+│   ├── cart/
+│   ├── orders/
+│   ├── payments/
+│   ├── inventory/
+│   ├── notifications/
+│   └── dashboard/
+│
+├── app.ts
+└── server.ts
+```
+
+### 6.3 Module Internal Structure
+
+Each module follows a consistent internal organization where applicable.
+
+```text
+orders/
+│
+├── routes/
+├── controllers/
+├── services/
+├── repositories/
+├── models/
+├── validators/
+├── types/
+└── index.ts
+```
+
+| Layer | Responsibility |
+|---|---|
+| Routes | Define HTTP endpoints and middleware |
+| Controllers | Handle HTTP request and response |
+| Services | Implement business rules |
+| Repositories | Encapsulate persistence operations |
+| Models | Define Mongoose schemas |
+| Validators | Validate incoming data |
+| Types | Define module-specific types |
+
+Controllers must remain thin.
+
+Business logic belongs in Services, and database operations must be isolated behind repositories.
+
+### 6.4 Module Boundaries
+
+#### Identity & Access
+
+Responsible for:
+
+- Registration.
+- Login and logout.
+- Email verification.
+- Password recovery.
+- Access Token management.
+- Refresh Token rotation.
+- Roles and permissions.
+- Authorization policies.
+
+#### Catalog
+
+Responsible for:
+
+- Pizza products.
+- Product categories.
+- Product classification flags.
+- Prices.
+- Discounts.
+- Product availability.
+
+#### Customization
+
+Responsible for:
+
+- Available pizza bases.
+- Sauces.
+- Cheese.
+- Vegetables.
+- Meat ingredients.
+- Customization validation.
+- Recipe definitions.
+
+#### Cart
+
+Responsible for:
+
+- Cart management.
+- Cart items.
+- Quantity management.
+- Customization snapshots.
+- Cart validation.
+
+#### Orders
+
+Responsible for:
+
+- Checkout.
+- Order creation.
+- Order history.
+- Order lifecycle.
+- Order status transitions.
+
+#### Payments
+
+Responsible for:
+
+- Razorpay integration.
+- Payment order creation.
+- Payment verification.
+- Webhook processing.
+- Idempotency.
+
+#### Inventory
+
+Responsible for:
+
+- Ingredient management.
+- Stock quantities.
+- Recipe-based stock calculation.
+- Stock deduction.
+- Stock adjustment history.
+- Low-stock detection.
+
+#### Notifications
+
+Responsible for:
+
+- Email notifications.
+- Order notifications.
+- Low-stock notifications.
+- Notification processing.
+
+#### Dashboard
+
+Responsible for:
+
+- Order statistics.
+- Revenue summaries.
+- Product statistics.
+- Inventory summaries.
+- Administrative reporting.
+
+### 6.5 Module Communication Rules
+
+- Modules must expose controlled public interfaces.
+- A module must not access another module's internal repositories directly.
+- Cross-module communication should use exported services or explicit contracts.
+- Circular dependencies are prohibited.
+- Shared business rules must have a clearly defined owner.
+- Important cross-module operations must preserve data consistency.
+
+---
+
+## 7. Authentication & Authorization Architecture
+
+### 7.1 Authentication Strategy
+
+The system will use JWT-based authentication with Access Tokens and Refresh Tokens.
+
+Requirements:
+
+- Short-lived Access Tokens.
+- Longer-lived Refresh Tokens.
+- Refresh Token Rotation.
+- Refresh Token Revocation.
+- Refresh Token Reuse Detection.
+- Session Management.
+- Secure Logout.
+- Token Expiration Validation.
+
+Refresh Tokens must be stored securely, preferably as hashes in persistent storage.
+
+For browser applications, use appropriately configured Secure, HttpOnly, SameSite cookies.
+
+CSRF protection must be implemented when cookie-based authentication requires it.
+
+### 7.2 Authorization Strategy
+
+Authorization will be centralized.
+
+The system distinguishes between:
+
+1. Authentication.
+2. Role-based authorization.
+3. Permission-based authorization.
+4. Resource-level authorization.
+5. Ownership verification.
+
+### 7.3 Permission Structure
+
+Initial permissions:
+
+```text
+Products.Read
+Products.Create
+Products.Update
+Products.Delete
+
+Orders.Create
+Orders.ReadOwn
+Orders.ReadAll
+Orders.Manage
+
+Inventory.Read
+Inventory.Manage
+
+Dashboard.Access
+```
+
+### 7.4 Authorization Flow
+
+```text
+Incoming Request
+       |
+       v
+Authentication
+       |
+       v
+Token Validation
+       |
+       v
+Permission Policy
+       |
+       v
+Resource Authorization
+       |
+       v
+Ownership Validation
+       |
+       v
+Request Validation
+       |
+       v
+Controller
+       |
+       v
+Service
+       |
+       v
+Repository
+```
+
+### 7.5 Ownership Rules
+
+- Customers may access only their own orders.
+- Customers cannot modify ownership identifiers.
+- Administrators may access all orders only with explicit permissions.
+- Resource ownership must be verified using trusted server-side data.
+- Socket.IO subscriptions must apply the same ownership requirements.
+- Every protected endpoint must declare its authorization requirements.
+
+The authorization system must follow a default-deny principle.
+
+---
+
+## 8. Database Architecture
+
+### 8.1 Database Strategy
+
+MongoDB is the primary database.
+
+Mongoose provides schema definitions, validation, and database access.
+
+Each module owns its data models and persistence operations.
+
+### 8.2 Database Principles
+
+- Explicit schema definitions.
+- Appropriate indexes.
+- Unique constraints where required.
+- Consistent reference management.
+- Pagination for large collections.
+- Validation at the application boundary.
+- Controlled database access through repositories.
+- MongoDB transactions for operations requiring atomic updates across multiple documents.
+
+### 8.3 Data Ownership
+
+Each module is responsible for its own collections and data access.
+
+Other modules must interact through defined services rather than directly modifying another module's data.
+
+### 8.4 Critical Consistency Requirements
+
+Payment and inventory operations must prevent:
+
+- Duplicate payment confirmation.
+- Duplicate inventory deductions.
+- Overselling.
+- Inconsistent order states.
+- Partial updates that leave the system in an invalid state.
+
+These operations must be designed with transactions, idempotency, and appropriate concurrency controls.
+
+---
+
+### 8.5 Approved Database Contracts
+
+The detailed collection schemas are maintained in `Docs/database/database-schema.md`. The approved data-model decisions for all six groups are authoritative:
+
+- Product type is `ready_made | customizable`; do not duplicate it with an `isCustomizable` flag.
+- Ingredient units are `piece | gram | milliliter`; ingredient add-on pricing is quantity-based.
+- Persisted monetary values use integer EGP minor units.
+- Recipes are immutable and versioned, with one active recipe per sellable product.
+- Carts are persistent, authenticated-user-only, and unique per user.
+- Cart customization supports Replace / Remove / Add and customer-selected ingredient quantities.
+- Identical cart items merge only when their canonical product, recipe, and customization configurations match.
+- Checkout recalculates prices and validates product, recipe, ingredient, and stock availability on the Backend.
+
+Groups 1–6 are approved as the database implementation baseline. Implementation must still enforce schema validation, transactional guarantees, idempotency, and integration tests.
+
+---
+
+## 9. Real-Time Communication Architecture
+
+### 9.1 Technology
+
+Socket.IO.
+
+### 9.2 Responsibilities
+
+- Deliver order status updates.
+- Notify customers of order progress.
+- Support authorized administrative real-time information where needed.
+
+### 9.3 Security Rules
+
+- Authenticate Socket.IO connections.
+- Authorize room subscriptions.
+- Enforce order ownership.
+- Prevent unauthorized event publishing.
+- Validate all client-originated events.
+- Never trust client-supplied ownership information.
+
+### 9.4 Event Flow
+
+```text
+Order Status Changes
+        |
+        v
+Orders Service
+        |
+        v
+Authorized Server Event
+        |
+        v
+Socket.IO
+        |
+        v
+Customer Order Room
+        |
+        v
+Customer Receives Update
+```
+
+---
+
+## 10. Background Processing Architecture
+
+### 10.1 Technology
+
+- Redis: Job storage and coordination.
+- BullMQ: Background job management.
+- Dedicated Worker Processes: Execute queued jobs.
+
+### 10.2 Architecture
+
+The API application submits background jobs to Redis-backed queues.
+
+Dedicated workers consume and execute those jobs independently of HTTP request handling.
+
+```mermaid
+flowchart TD
+    API["Backend API"]
+    Queue["BullMQ Queue"]
+    Redis[("Redis")]
+    Worker["Background Workers"]
+    Email["Email Provider"]
+    DB[("MongoDB")]
+
+    API --> Queue
+    Queue <--> Redis
+    Redis --> Worker
+    Worker --> Email
+    Worker --> DB
+```
+
+### 10.3 Background Job Responsibilities
+
+Initial job types:
+
+- Email verification.
+- Password reset emails.
+- Order confirmation emails.
+- Order status notifications.
+- Low-stock alerts.
+- Scheduled maintenance tasks.
+
+### 10.4 Job Processing Rules
+
+- Jobs must support controlled retries.
+- Retry limits must be configured per job type.
+- Failed jobs must be observable.
+- Idempotency must be applied where duplicate execution could cause side effects.
+- Sensitive information must not be stored unnecessarily in job payloads.
+- Worker failures must not silently lose critical business operations.
+
+### 10.5 Reliability Strategy
+
+For critical events, such as successful payment and order creation, use a reliable event handoff strategy such as the Transactional Outbox Pattern.
+
+This prevents a successful database transaction from being disconnected from its required background processing event.
+
+---
+
+## 11. Payment Integration Architecture
+
+### 11.1 Technology
+
+Razorpay Test Mode.
+
+### 11.2 Payment Flow
+
+```text
+Customer Checkout
+       |
+       v
+Backend Validates Cart
+       |
+       v
+Backend Calculates Total
+       |
+       v
+Create Order and Payment Record
+       |
+       v
+Create Razorpay Payment Order
+       |
+       v
+Customer Completes Payment
+       |
+       v
+Backend Verifies Payment
+       |
+       v
+Process Payment Idempotently
+       |
+       v
+Confirm Order
+       |
+       v
+Deduct Inventory Atomically
+       |
+       v
+Publish Order Events
+```
+
+### 11.3 Payment Security
+
+- Payment order creation must happen on the Backend.
+- Payment signatures must be verified on the Backend.
+- Webhook signatures must be verified.
+- Payment amounts must be validated.
+- Duplicate payment events must be handled safely.
+- Payment secrets must never reach the Frontend.
+- Client-side payment success must not be treated as authoritative confirmation.
+
+---
+
+## 12. External Integrations
+
+| Integration | Responsibility |
+|---|---|
+| Razorpay | Payment processing |
+| Email Provider | Transactional email delivery |
+| MongoDB | Persistent data storage |
+| Redis | Background queue storage |
+| Socket.IO | Real-time communication |
+
+External services must be accessed through dedicated adapters or service interfaces.
+
+Business logic must not depend directly on provider-specific implementation details.
+
+---
+
+## 13. Internationalization and Theme Architecture
+
+### 13.1 Languages
+
+The system supports:
+
+- Arabic (AR).
+- English (EN).
+
+### 13.2 Direction
+
+- Arabic: RTL.
+- English: LTR.
+
+### 13.3 Implementation Requirements
+
+- Centralized translation resources.
+- Consistent translation keys.
+- Localized validation messages.
+- Localized notifications.
+- Localized transactional emails.
+- Bilingual product content.
+- Persistent language preference.
+
+### 13.4 Theme
+
+Both applications support:
+
+- Light Mode.
+- Dark Mode.
+
+Theme preferences must be persisted and applied consistently.
+
+---
+
+## 14. Security Architecture
+
+### 14.1 Security Baseline
+
+- OWASP ASVS.
+- OWASP Top 10.
+- OWASP Cheat Sheet Series.
+- PortSwigger Web Security Academy as a practical testing reference.
+
+### 14.2 Security Controls
+
+- Secure authentication.
+- Centralized authorization.
+- Ownership enforcement.
+- Input validation.
+- NoSQL injection prevention.
+- XSS protection.
+- CSRF protection.
+- CORS restrictions.
+- Rate limiting.
+- Secure HTTP headers.
+- Secure cookie configuration.
+- File upload validation.
+- Secret management.
+- Dependency vulnerability scanning.
+- Security audit logging.
+- Payment verification.
+- Socket.IO authorization.
+
+### 14.3 Security Testing
+
+Security testing must verify:
+
+- Authentication bypass.
+- Broken access control.
+- IDOR.
+- Privilege escalation.
+- Injection.
+- XSS.
+- CSRF.
+- Refresh token reuse.
+- Session invalidation.
+- Payment manipulation.
+- Webhook spoofing.
+- Inventory manipulation.
+- Unauthorized real-time subscriptions.
+
+Security enforcement must always happen on the Backend.
+
+---
+
+## 15. Error Handling and Logging
+
+### 15.1 Error Handling
+
+The Backend must provide centralized error handling.
+
+Requirements:
+
+- Consistent error response format.
+- Appropriate HTTP status codes.
+- Validation error handling.
+- Authentication and authorization error handling.
+- Safe production error messages.
+- No sensitive internal stack traces exposed to clients.
+
+### 15.2 Logging
+
+Use structured application logging.
+
+Log important events such as:
+
+- Authentication events.
+- Administrative actions.
+- Payment processing outcomes.
+- Order status changes.
+- Inventory adjustments.
+- Background job failures.
+- Security-relevant events.
+
+Do not log passwords, raw tokens, payment secrets, or unnecessary sensitive data.
+
+---
+
+## 16. Testing Architecture
+
+### 16.1 Backend Testing
+
+- Unit tests for business logic.
+- Integration tests for repositories and database operations.
+- API tests for HTTP endpoints.
+- Authorization tests.
+- Ownership tests.
+- Payment workflow tests.
+- Inventory consistency tests.
+- Background job tests.
+
+### 16.2 Frontend Testing
+
+- Component tests.
+- Feature tests.
+- Form validation tests.
+- Routing and access presentation tests.
+- Localization tests.
+- RTL/LTR tests.
+- Theme tests.
+
+### 16.3 Critical Integration Scenarios
+
+- Successful order payment and stock deduction.
+- Failed payment without stock deduction.
+- Duplicate webhook delivery.
+- Concurrent purchases of limited stock.
+- Unauthorized access to another customer's order.
+- Unauthorized Socket.IO room subscription.
+- Refresh token rotation and reuse detection.
+
+---
+
+## 17. Deployment and Runtime Architecture
+
+The system is logically composed of separate deployable applications and runtime processes:
+
+- Customer Website.
+- Admin Dashboard.
+- Backend API.
+- Background Workers.
+- MongoDB.
+- Redis.
+
+The frontend applications can be deployed independently.
+
+The API and workers may be deployed as separate processes using the same Backend codebase and configuration conventions.
+
+Production deployments must use:
+
+- HTTPS.
+- Secure environment configuration.
+- Restricted database access.
+- Restricted Redis access.
+- Health checks.
+- Application monitoring.
+- Database backup procedures.
+- Controlled release processes.
+
+---
+
+## 18. Architectural Decisions Record
+
+| ID | Decision | Approved Choice |
+|---|---|---|
+| ADR-001 | Repository Structure | Monorepo |
+| ADR-002 | Frontend Applications | Separate Customer and Admin Apps |
+| ADR-003 | Backend Architecture | Modular Monolith |
+| ADR-004 | Frontend Architecture | Feature-Based |
+| ADR-005 | Backend Framework | Express.js |
+| ADR-006 | Programming Language | TypeScript |
+| ADR-007 | Database | MongoDB |
+| ADR-008 | ODM | Mongoose |
+| ADR-009 | API Style | REST |
+| ADR-010 | Real-Time Communication | Socket.IO |
+| ADR-011 | Authentication | JWT + Refresh Token Rotation |
+| ADR-012 | Authorization | Centralized Permission Policies |
+| ADR-013 | Resource Security | Ownership Policies |
+| ADR-014 | Payment Provider | Razorpay |
+| ADR-015 | Background Queue | BullMQ |
+| ADR-016 | Queue Storage | Redis |
+| ADR-017 | UI Languages | Arabic / English |
+| ADR-018 | UI Themes | Light / Dark |
+| ADR-019 | Development Branch | development |
+
+---
+
+## 19. Architecture Constraints
+
+The following constraints must be respected during implementation:
+
+1. Do not introduce microservices for the initial project.
+2. Do not merge Customer and Admin into one frontend application.
+3. Do not allow Frontend applications to access MongoDB or Redis directly.
+4. Do not expose internal Backend modules to Frontend applications.
+5. Do not place business logic inside Controllers.
+6. Do not bypass centralized authorization.
+7. Do not trust client-provided prices or ownership identifiers.
+8. Do not deduct physical inventory before confirmed payment; reserve inventory during checkout according to the approved inventory workflow.
+9. Do not perform critical payment and inventory operations without idempotency and consistency controls.
+10. Do not allow arbitrary cross-module database access.
+11. Do not store secrets in source control.
+12. All development must happen on the `development` branch.
+
+---
+
+## 20. Phase 1 Completion Criteria
+
+Phase 1 is complete when:
+
+- [x] High-Level System Architecture is defined.
+- [x] Monorepo structure is approved.
+- [x] Customer and Admin applications are separated.
+- [x] Backend Modular Monolith is approved.
+- [x] Backend module boundaries are defined.
+- [x] Frontend architecture is defined.
+- [x] Authentication and authorization architecture is defined.
+- [x] Database communication strategy is defined.
+- [x] Real-time communication architecture is defined.
+- [x] Redis and BullMQ background processing are approved.
+- [x] Payment integration architecture is defined.
+- [x] Security baseline is defined.
+- [x] Testing architecture is defined.
+
+**Phase Status: Approved — Ready for Database Design.**
+
+---
+
+## 21. Official Technical References
+
+- React: https://react.dev/
+- TypeScript: https://www.typescriptlang.org/docs/
+- Vite: https://vite.dev/guide/
+- Express.js: https://expressjs.com/
+- Node.js: https://nodejs.org/docs/
+- MongoDB: https://www.mongodb.com/docs/
+- Mongoose: https://mongoosejs.com/docs/
+- Socket.IO: https://socket.io/docs/
+- BullMQ: https://docs.bullmq.io/
+- Redis: https://redis.io/docs/
+- Razorpay: https://razorpay.com/docs/
+- OWASP ASVS: https://owasp.org/www-project-application-security-verification-standard/
+- OWASP Top 10: https://owasp.org/www-project-top-ten/
+- PortSwigger Web Security Academy: https://portswigger.net/web-security
+
+---
+
+**End of Document**
