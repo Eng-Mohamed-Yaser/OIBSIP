@@ -9,6 +9,7 @@ export interface VerificationEmailMessage {
 }
 
 export interface EmailSender {
+  isConfigured(): boolean;
   sendVerificationEmail(message: VerificationEmailMessage): Promise<void>;
 }
 
@@ -21,6 +22,9 @@ export function buildVerificationUrl(verificationToken: string): string {
 // No email provider is approved or configured yet. This adapter keeps the application boundary
 // provider-independent and fails explicitly instead of pretending a message was delivered.
 export const unconfiguredEmailSender: EmailSender = {
+  isConfigured(): boolean {
+    return false;
+  },
   async sendVerificationEmail(): Promise<void> {
     logger.warn({ errorCode: 'EMAIL_DELIVERY_NOT_CONFIGURED' }, 'Email delivery provider is not configured');
     throw new AppError(503, 'Email delivery is not configured', 'EMAIL_DELIVERY_NOT_CONFIGURED');

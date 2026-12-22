@@ -36,6 +36,7 @@ describe('email sender boundary', () => {
 
   it('returns the unconfigured adapter until an approved provider is configured', () => {
     expect(createEmailSender()).toBe(unconfiguredEmailSender);
+    expect(unconfiguredEmailSender.isConfigured()).toBe(false);
     expect(new AppError(503, 'x', 'EMAIL_DELIVERY_NOT_CONFIGURED').statusCode).toBe(503);
   });
 });

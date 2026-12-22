@@ -26,9 +26,9 @@ export function createAuthRouter(authService: AuthService): Router {
   router.post('/register', validate(registerRequestSchema), async (req, res) => {
     const body = validatedBody<RegisterBody>(req, registerRequestSchema.shape.body);
     const result = await authService.register(body);
-    res.status(201).json({
+    res.status(202).json({
       success: true,
-      message: 'Registration successful. Please check your email to verify your account.',
+      message: 'Registration request received.',
       data: result
     });
   });

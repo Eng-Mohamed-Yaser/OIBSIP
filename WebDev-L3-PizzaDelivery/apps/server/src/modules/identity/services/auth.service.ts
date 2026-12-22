@@ -19,11 +19,9 @@ export interface RegisterInput {
   preferredTheme?: Theme | undefined;
 }
 
+// Deliberately generic so registration responses do not reveal account existence or delivery outcome.
 export interface RegisterResult {
-  userId: string;
-  email: string;
-  status: 'pending';
-  emailVerified: false;
+  status: 'accepted';
 }
 
 export interface VerifyEmailInput {
@@ -57,24 +55,43 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
 
   return {
     async register(input: RegisterInput): Promise<RegisterResult> {
+      // Fail consistently before account lookup or creation so provider availability does not
+      // become an observable difference between new and existing email addresses.
+      if (!dependencies.emailSender.isConfigured()) {
+        logger.warn({ errorCode: 'EMAIL_DELIVERY_NOT_CONFIGURED' }, 'Email delivery provider is not configured');
+        throw new AppError(503, 'Email delivery is not configured', 'EMAIL_DELIVERY_NOT_CONFIGURED');
+      }
+
       const currentTime = now();
       const verificationToken = generateVerificationToken();
       const verificationTokenHash = hashVerificationToken(verificationToken);
       const emailVerificationExpiresAt = new Date(
         currentTime.getTime() + env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60_000
       );
+      // Hashing is performed for every valid attempt, including duplicates, to avoid an obvious
+      // early-return timing difference.
       const passwordHash = await dependencies.passwordHasher.hash(input.password);
 
-      const user = await userRepository.createCustomer({
-        firstName: input.firstName,
-        lastName: input.lastName,
-        email: input.email,
-        passwordHash,
-        emailVerificationTokenHash: verificationTokenHash,
-        emailVerificationExpiresAt,
-        ...(input.preferredLanguage === undefined ? {} : { preferredLanguage: input.preferredLanguage }),
-        ...(input.preferredTheme === undefined ? {} : { preferredTheme: input.preferredTheme })
-      });
+      let user;
+      try {
+        user = await userRepository.createCustomer({
+          firstName: input.firstName,
+          lastName: input.lastName,
+          email: input.email,
+          passwordHash,
+          emailVerificationTokenHash: verificationTokenHash,
+          emailVerificationExpiresAt,
+          ...(input.preferredLanguage === undefined ? {} : { preferredLanguage: input.preferredLanguage }),
+          ...(input.preferredTheme === undefined ? {} : { preferredTheme: input.preferredTheme })
+        });
+      } catch (error) {
+        // Internal duplicate detection is preserved; externally the response is identical to a
+        // newly accepted registration so account existence is not disclosed.
+        if (error instanceof AppError && error.code === 'EMAIL_ALREADY_EXISTS') {
+          return { status: 'accepted' };
+        }
+        throw error;
+      }
 
       try {
         await dependencies.emailSender.sendVerificationEmail({
@@ -83,6 +100,9 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
           verificationToken
         });
       } catch (error) {
+        // Recovery uses the existing compensating delete because no configured retry worker exists.
+        // The failure is logged internally and the caller receives the same neutral response as a
+        // successful or duplicate registration, so delivery outcome and account existence are not exposed.
         try {
           await userRepository.deletePendingUnverifiedUser(user._id, verificationTokenHash);
         } catch (cleanupError) {
@@ -98,22 +118,10 @@ export function createAuthService(dependencies: AuthServiceDependencies): AuthSe
           'Verification email delivery failed; pending registration rolled back'
         );
 
-        if (error instanceof AppError && error.code === 'EMAIL_DELIVERY_NOT_CONFIGURED') {
-          throw error;
-        }
-        throw new AppError(
-          503,
-          'Unable to send verification email. Please try again later.',
-          'EMAIL_DELIVERY_FAILED'
-        );
+        return { status: 'accepted' };
       }
 
-      return {
-        userId: user._id.toString(),
-        email: user.email,
-        status: 'pending',
-        emailVerified: false
-      };
+      return { status: 'accepted' };
     },
 
     async verifyEmail(input: VerifyEmailInput): Promise<VerifyEmailResult> {
