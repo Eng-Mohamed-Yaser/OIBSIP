@@ -10,7 +10,19 @@ const envSchema = z.object({
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('debug'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
-  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300)
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+  EMAIL_PROVIDER: z.enum(['unconfigured']).default('unconfigured'),
+  EMAIL_FROM: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().email().optional()
+  ),
+  EMAIL_VERIFICATION_URL: z.string().url().default('http://localhost:5173/verify-email'),
+  EMAIL_VERIFICATION_TOKEN_TTL_MINUTES: z.coerce.number().int().min(1).max(7 * 24 * 60).default(24 * 60),
+  PASSWORD_HASH_MEMORY_COST: z.coerce.number().int().min(8192).max(1_048_576).default(19_456),
+  PASSWORD_HASH_TIME_COST: z.coerce.number().int().min(1).max(20).default(2),
+  PASSWORD_HASH_PARALLELISM: z.coerce.number().int().min(1).max(16).default(1)
 });
 
 const parsed = envSchema.safeParse(process.env);

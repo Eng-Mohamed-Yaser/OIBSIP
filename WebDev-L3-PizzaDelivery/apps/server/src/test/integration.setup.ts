@@ -7,3 +7,6 @@ process.env.MONGODB_URI = `${baseUri}/oibsip_pizza_it_${runId}?replicaSet=rs0`;
 process.env.REDIS_URL = process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6379/15';
 process.env.INTEGRATION_RUN_ID = runId;
 process.env.INTEGRATION_REDIS_DB = new URL(process.env.REDIS_URL).pathname.replace('/', '') || '0';
+// Integration suites exercise many authentication requests; the stricter auth limiter is covered
+// by its own unit test with a small explicit limit.
+process.env.AUTH_RATE_LIMIT_MAX = '1000';
