@@ -1,0 +1,348 @@
+# API Contract Registry — OIBSIB
+
+**Status:** Draft — Endpoint Contracts Require Explicit Approval\
+**API Base Path:** `/api/v1`\
+**Response Envelope:** `{ success, message, data }`
+
+## 1. Purpose
+
+This document is the central registry for externally observable API behavior.
+
+It records approved endpoint definitions, request and response schemas, authentication requirements, authorization requirements, validation behavior, and HTTP status codes.
+
+It complements:
+
+- `docs/requirements/requirement.md`
+- `docs/architecture/system-architecture.txt`
+- `docs/engineering-standards.md`
+- `docs/backend-fundations/backend-foundation.md`
+
+It does not replace those documents.
+
+## 2. Contract Authority
+
+An API contract is considered approved only when its behavior has been explicitly reviewed and approved.
+
+An implementation agent must not infer missing contract details from:
+
+- Existing controller behavior alone.
+- Framework defaults.
+- Common REST conventions.
+- Frontend assumptions.
+- Test implementation details.
+- Personal preference.
+
+If implementation and approved contract differ, the approved contract takes precedence. Report the discrepancy rather than silently changing either side.
+
+## 3. Global API Conventions
+
+### 3.1 Base Path
+
+The current backend foundation documents the API base path as:
+
+`/api/v1`
+
+### 3.2 Response Envelope
+
+The project standard response envelope is:
+
+```
+{
+  "success": true,
+  "message": "Operation completed.",
+  "data": {}
+}
+```
+
+The error form follows the same envelope:
+
+```
+{
+  "success": false,
+  "message": "A safe error message.",
+  "data": null
+}
+```
+
+These examples illustrate the envelope shape. They do not approve endpoint-specific messages, payloads, or status codes.
+
+Validation responses may include structured validation details in `data` where supported by the approved implementation and contract.
+
+### 3.3 Response Rules
+
+- Use the standard response envelope.
+- Do not expose stack traces in production.
+- Do not expose secrets or internal implementation details.
+- Do not return database documents directly when a dedicated response DTO is required.
+- Do not expose password hashes, token hashes, or internal security fields.
+- Do not trust client-provided prices, totals, roles, ownership, or payment status.
+- Keep response DTOs separate from persistence models.
+- Document nullable and optional fields explicitly.
+- Document pagination and sorting behavior when an endpoint supports them.
+
+### 3.4 API Versioning
+
+The current API base path uses `/api/v1`.
+
+Changes that break an approved contract require explicit review and a versioning decision.
+
+## 4. HTTP Status-Code Governance
+
+The existing project documentation explicitly establishes the following mappings:
+
+| Scenario                       | Documented status |
+| ------------------------------ | ----------------- |
+| Zod request validation failure | 400               |
+| Unknown route                  | 404               |
+| Global rate limit exceeded     | 429               |
+| Unexpected server error        | 500               |
+| Global backend rate limiting   | 429               |
+
+The following rule is also documented: expected application errors use the project's `AppError` with an HTTP status and a stable error code.
+
+However, the current supplied documentation does not establish a complete endpoint-by-endpoint status-code matrix.
+
+Therefore:
+
+- Do not assume that every unauthorized request must use a particular status code without checking the approved contract.
+- Do not independently assign 401, 403, 409, 422, 503, or other status codes to endpoint scenarios.
+- Do not change an existing endpoint's status code based only on REST convention.
+- Record unresolved mappings as `Pending Approval`.
+
+The status-code mapping for each endpoint must be approved before its contract is considered complete.
+
+## 5. Endpoint Contract Template
+
+Use the following template for every endpoint.
+
+### Endpoint: [Name]
+
+**Contract Status:** Draft / Approved / Deprecated
+
+| Property              | Definition         |
+| --------------------- | ------------------ |
+| Method                | Pending definition |
+| Path                  | Pending definition |
+| Purpose               | Pending definition |
+| Authentication        | Pending definition |
+| Authorization         | Pending definition |
+| Request content type  | Pending definition |
+| Response content type | JSON               |
+| Idempotency           | Pending definition |
+
+#### Request
+
+**Path parameters:**
+
+Pending definition.
+
+**Query parameters:**
+
+Pending definition.
+
+**Headers:**
+
+Pending definition.
+
+**Body schema:**
+
+Pending definition.
+
+#### Response
+
+**Success response:**
+
+Pending definition.
+
+**Error responses:**
+
+| Condition        | HTTP status      | Response body     |
+| ---------------- | ---------------- | ----------------- |
+| Pending scenario | Pending Approval | Standard envelope |
+
+#### Business Rules
+
+List the approved business rules enforced by this endpoint.
+
+#### Security Requirements
+
+List authentication, authorization, ownership, validation, rate-limiting, and data-protection requirements.
+
+#### Acceptance Tests
+
+List the tests required to verify the endpoint contract.
+
+#### Approval
+
+- Decision owner:
+- Approval status:
+- Approval date:
+- Related requirement:
+- Related business rule:
+
+---
+
+## 6. Existing Endpoint Registry
+
+This section records only endpoints explicitly visible in the supplied backend foundation documentation. It is not a complete API inventory.
+
+### 6.1 Customer Registration
+
+**Method:** `POST`\
+**Path:** `/api/v1/auth/register`
+
+**Purpose:** Create a pending, unverified customer account.
+
+Documented behavior:
+
+- Normalize the email address.
+- Create a pending, unverified customer account.
+- Reject caller-supplied `role`, `status`, and `emailVerified` fields.
+- Enforce the documented password constraints.
+- Hash passwords before persistence.
+- Prevent duplicate email registrations.
+- Do not allow public registration to create administrative accounts.
+
+The backend foundation documents a neutral `202` registration response for successful registration, duplicate email registration, and configured-provider verification-email delivery failure.
+
+The documented neutral response is:
+
+```
+{
+  "success": true,
+  "message": "Registration request received.",
+  "data": {
+    "status": "accepted"
+  }
+}
+```
+
+This example reflects the backend foundation's documented behavior. Verify it against the current implementation before treating it as the current runtime contract.
+
+**Important:** Do not claim that an email was sent when delivery failed. The external response must preserve the approved anti-enumeration behavior without making a false delivery claim.
+
+### 6.2 Email Verification
+
+**Method:** `POST`\
+**Path:** `/api/v1/auth/verify-email`
+
+**Purpose:** Verify a customer's email address.
+
+Documented behavior:
+
+- Atomically consume an unexpired verification token hash.
+- Activate only an eligible pending account.
+- Clear the verification token hash and expiry after successful consumption.
+- Reject invalid, expired, reused, or otherwise ineligible verification attempts using the documented generic error behavior.
+
+The exact request schema, success response, and HTTP status mappings must be recorded and approved.
+
+## 7. API Contract Inventory
+
+Add an entry for each endpoint as it is approved.
+
+| Module         | Method  | Path                        | Contract status         | Authentication          | Authorization                   |
+| -------------- | ------- | --------------------------- | ----------------------- | ----------------------- | ------------------------------- |
+| Authentication | POST    | `/api/v1/auth/register`     | Verify current contract | Public                  | Registration restrictions apply |
+| Authentication | POST    | `/api/v1/auth/verify-email` | Verify current contract | Public token-based flow | Verification rules apply        |
+| Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Customer       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Cart           | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Catalog        | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Orders         | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Payments       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Inventory      | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+| Admin          | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+
+Do not fill missing endpoint definitions with assumptions.
+
+## 8. Authentication and Authorization Contract
+
+Each protected endpoint must explicitly document:
+
+- Whether authentication is required.
+- Accepted authentication mechanism.
+- Required role, if any.
+- Required permission, if any.
+- Resource ownership requirements.
+- Resource-level authorization behavior.
+- Behavior for suspended, unverified, or otherwise restricted accounts where applicable.
+
+Authorization must be enforced on the backend.
+
+Frontend route guards and UI visibility do not replace backend authorization.
+
+## 9. Validation Contract
+
+Each endpoint must document:
+
+- Required fields.
+- Optional fields.
+- Nullability.
+- Data types.
+- Length and range constraints.
+- Allowed values.
+- Normalization rules.
+- Cross-field validation.
+- Rejected fields.
+- Validation error structure.
+
+Untrusted input must be validated on the backend.
+
+Do not accept sensitive server-controlled properties from clients, including roles, ownership, payment status, and authoritative prices.
+
+## 10. Error Contract
+
+All error responses must use the standard response envelope.
+
+The project engineering standards establish:
+
+- Zod validation failures map to HTTP 400.
+- Unknown routes map to HTTP 404.
+- Unexpected errors map to HTTP 500.
+- Global rate limiting maps to HTTP 429.
+- Expected application errors use `AppError` with an HTTP status and stable error code.
+
+Endpoint-specific error mappings must be added only after approval.
+
+The following fields are not automatically part of the public response contract:
+
+- Stack traces.
+- Database error details.
+- Internal exception messages.
+- Secret values.
+- Password or token data.
+- Internal infrastructure details.
+
+## 11. Contract Change Procedure
+
+Any change to an approved endpoint must document:
+
+1. Existing behavior.
+2. Proposed behavior.
+3. Reason for the change.
+4. Request compatibility impact.
+5. Response compatibility impact.
+6. HTTP status-code impact.
+7. Authentication and authorization impact.
+8. Frontend impact.
+9. Test changes.
+10. Versioning or migration requirements.
+
+The change must receive explicit approval before implementation.
+
+## 12. Completion Criteria
+
+An endpoint contract is complete only when:
+
+- Method and path are defined.
+- Request schema is defined.
+- Response schema is defined.
+- Authentication behavior is defined.
+- Authorization behavior is defined.
+- Business rules are referenced.
+- HTTP status codes are approved for documented scenarios.
+- Validation behavior is defined.
+- Security requirements are identified.
+- Contract tests are specified.
+- Approval status is recorded.
