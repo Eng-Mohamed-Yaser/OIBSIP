@@ -2,6 +2,7 @@ import argon2 from 'argon2';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../app.js';
+import { logger } from '../../config/logger.js';
 import { connectDatabase, disconnectDatabase } from '../../infrastructure/database/connect.js';
 import { cleanupMongoTestDatabase } from '../../test/integration-helpers.js';
 import type { EmailSender, VerificationEmailMessage } from './email/email-sender.js';
@@ -12,15 +13,22 @@ import { createAuthService } from './services/auth.service.js';
 
 class CapturingEmailSender implements EmailSender {
   messages: VerificationEmailMessage[] = [];
+  attempted: VerificationEmailMessage[] = [];
   failure: unknown = null;
 
+  isConfigured(): boolean {
+    return true;
+  }
+
   async sendVerificationEmail(message: VerificationEmailMessage): Promise<void> {
+    this.attempted.push({ ...message });
     if (this.failure) throw this.failure;
     this.messages.push({ ...message });
   }
 
   reset(): void {
     this.messages = [];
+    this.attempted = [];
     this.failure = null;
   }
 }
@@ -43,15 +51,22 @@ function registrationPayload(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const GENERIC_REGISTRATION_RESPONSE = {
+  success: true,
+  message: 'Registration request received.',
+  data: { status: 'accepted' }
+};
+
 async function registerAndCaptureToken(overrides: Record<string, unknown> = {}) {
   const response = await request(app).post('/api/v1/auth/register').send(registrationPayload(overrides));
-  expect(response.status).toBe(201);
+  expect(response.status).toBe(202);
+  expect(response.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
   const message = emailSender.messages.at(-1);
   expect(message).toBeDefined();
   return {
     response,
     token: message!.verificationToken,
-    email: response.body.data.email as string
+    email: message!.to
   };
 }
 
@@ -90,17 +105,8 @@ describe('customer registration and email verification API', () => {
       .post('/api/v1/auth/register')
       .send(registrationPayload({ email: '  Sara@Example.COM ' }));
 
-    expect(response.status).toBe(201);
-    expect(response.body).toEqual({
-      success: true,
-      message: 'Registration successful. Please check your email to verify your account.',
-      data: {
-        userId: expect.any(String),
-        email: 'sara@example.com',
-        status: 'pending',
-        emailVerified: false
-      }
-    });
+    expect(response.status).toBe(202);
+    expect(response.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
     expect(JSON.stringify(response.body)).not.toContain('passwordHash');
     expect(JSON.stringify(response.body)).not.toContain('verificationToken');
     expect(emailSender.messages).toHaveLength(1);
@@ -124,56 +130,95 @@ describe('customer registration and email verification API', () => {
     expect(JSON.stringify(raw)).not.toContain(message.verificationToken);
   });
 
-  it('rejects duplicate email registration regardless of casing without sending another email', async () => {
-    await registerAndCaptureToken();
+  it('returns the same generic acceptance response for duplicate emails without sending another email', async () => {
+    const first = await registerAndCaptureToken();
 
     const duplicate = await request(app)
       .post('/api/v1/auth/register')
       .send(registrationPayload({ email: 'SARA@example.COM' }));
 
-    expect(duplicate.status).toBe(409);
-    expect(duplicate.body).toEqual({
-      success: false,
-      message: 'Email is already registered',
-      data: { code: 'EMAIL_ALREADY_EXISTS' }
-    });
+    expect(duplicate.status).toBe(202);
+    expect(duplicate.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
+    expect(duplicate.body).toEqual(first.response.body);
+    expect(JSON.stringify(duplicate.body)).not.toMatch(/already registered|exists/i);
     expect(await UserModel.countDocuments()).toBe(1);
     expect(emailSender.messages).toHaveLength(1);
   });
 
-  it('rolls back a pending registration when delivery fails and allows a clean retry', async () => {
+  it('returns indistinguishable responses for successful, duplicate, and configured-provider delivery-failure registrations', async () => {
+    const success = await request(app)
+      .post('/api/v1/auth/register')
+      .send(registrationPayload({ email: 'success@example.com' }));
+
+    const duplicate = await request(app)
+      .post('/api/v1/auth/register')
+      .send(registrationPayload({ email: 'SUCCESS@example.com' }));
+
+    emailSender.failure = new Error('SMTP server unavailable');
+    const failed = await request(app)
+      .post('/api/v1/auth/register')
+      .send(registrationPayload({ email: 'failure@example.com' }));
+
+    expect(success.status).toBe(202);
+    expect(duplicate.status).toBe(202);
+    expect(failed.status).toBe(202);
+    expect(success.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
+    expect(duplicate.body).toEqual(success.body);
+    expect(failed.body).toEqual(success.body);
+    expect(JSON.stringify(failed.body)).not.toContain('SMTP');
+    expect(JSON.stringify(failed.body)).not.toContain('EMAIL_DELIVERY');
+    expect(await UserModel.countDocuments({ email: 'success@example.com' })).toBe(1);
+    expect(await UserModel.countDocuments({ email: 'failure@example.com' })).toBe(0);
+    expect(emailSender.messages).toHaveLength(1);
+  });
+
+  it('rolls back a failed delivery internally, logs safely, and allows a clean retry', async () => {
+    const errorSpy = vi.spyOn(logger, 'error');
     emailSender.failure = new Error('SMTP server unavailable');
 
     const failed = await request(app).post('/api/v1/auth/register').send(registrationPayload());
 
-    expect(failed.status).toBe(503);
-    expect(failed.body).toEqual({
-      success: false,
-      message: 'Unable to send verification email. Please try again later.',
-      data: { code: 'EMAIL_DELIVERY_FAILED' }
-    });
+    expect(failed.status).toBe(202);
+    expect(failed.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
     expect(JSON.stringify(failed.body)).not.toContain('SMTP');
     expect(await UserModel.countDocuments()).toBe(0);
 
+    const attemptedToken = emailSender.attempted[0]?.verificationToken;
+    expect(attemptedToken).toBeDefined();
+    expect(errorSpy).toHaveBeenCalled();
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(attemptedToken!);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('SMTP');
+    errorSpy.mockRestore();
+
     emailSender.failure = null;
     const retry = await request(app).post('/api/v1/auth/register').send(registrationPayload());
-    expect(retry.status).toBe(201);
+    expect(retry.status).toBe(202);
+    expect(retry.body).toEqual(GENERIC_REGISTRATION_RESPONSE);
     expect(await UserModel.countDocuments()).toBe(1);
     expect(emailSender.messages).toHaveLength(1);
   });
 
-  it('reports missing provider configuration and does not leave a pending account behind', async () => {
+  it('reports missing provider configuration consistently for new and existing emails and leaves no pending account', async () => {
     const defaultApp = createApp();
 
-    const response = await request(defaultApp).post('/api/v1/auth/register').send(registrationPayload());
+    const fresh = await request(defaultApp).post('/api/v1/auth/register').send(registrationPayload());
 
-    expect(response.status).toBe(503);
-    expect(response.body).toEqual({
+    expect(fresh.status).toBe(503);
+    expect(fresh.body).toEqual({
       success: false,
       message: 'Email delivery is not configured',
       data: { code: 'EMAIL_DELIVERY_NOT_CONFIGURED' }
     });
     expect(await UserModel.countDocuments()).toBe(0);
+
+    await registerAndCaptureToken();
+    const existing = await request(defaultApp)
+      .post('/api/v1/auth/register')
+      .send(registrationPayload({ email: 'sara@example.com' }));
+
+    expect(existing.status).toBe(503);
+    expect(existing.body).toEqual(fresh.body);
+    expect(await UserModel.countDocuments()).toBe(1);
   });
 
   it('verifies a valid token once, activates the account, clears credentials, and rejects replay or invalid tokens identically', async () => {
