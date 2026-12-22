@@ -1,0 +1,9 @@
+const baseUri = (process.env.MONGODB_TEST_BASE_URI ?? 'mongodb://127.0.0.1:27017').replace(/\/$/, '');
+const runId = `${process.pid}_${Date.now()}`;
+
+process.env.NODE_ENV = 'test';
+process.env.LOG_LEVEL = 'silent';
+process.env.MONGODB_URI = `${baseUri}/oibsip_pizza_it_${runId}?replicaSet=rs0`;
+process.env.REDIS_URL = process.env.REDIS_TEST_URL ?? 'redis://127.0.0.1:6379/15';
+process.env.INTEGRATION_RUN_ID = runId;
+process.env.INTEGRATION_REDIS_DB = new URL(process.env.REDIS_URL).pathname.replace('/', '') || '0';
