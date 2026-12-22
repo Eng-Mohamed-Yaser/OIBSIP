@@ -37,6 +37,8 @@ const permissionRoutes: ReadonlyArray<{ permission: Permission; path: string }> 
   { permission: 'Orders.Manage', path: '/permission/orders-manage' },
   { permission: 'Inventory.Read', path: '/permission/inventory-read' },
   { permission: 'Inventory.Manage', path: '/permission/inventory-manage' },
+  { permission: 'Recipe.Read', path: '/permission/recipe-read' },
+  { permission: 'Recipe.Manage', path: '/permission/recipe-manage' },
   { permission: 'Dashboard.Access', path: '/permission/dashboard-access' }
 ];
 
@@ -55,6 +57,8 @@ const approvedMatrix: ReadonlyArray<{
   { permission: 'Orders.Manage', customer: 403, admin: 200 },
   { permission: 'Inventory.Read', customer: 403, admin: 200 },
   { permission: 'Inventory.Manage', customer: 403, admin: 200 },
+  { permission: 'Recipe.Read', customer: 403, admin: 200 },
+  { permission: 'Recipe.Manage', customer: 403, admin: 200 },
   { permission: 'Dashboard.Access', customer: 403, admin: 200 }
 ];
 

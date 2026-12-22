@@ -22,6 +22,8 @@ describe('centralized authorization policy', () => {
       'Orders.Manage',
       'Inventory.Read',
       'Inventory.Manage',
+      'Recipe.Read',
+      'Recipe.Manage',
       'Dashboard.Access'
     ]);
   });
@@ -38,6 +40,8 @@ describe('centralized authorization policy', () => {
         'Orders.Manage',
         'Inventory.Read',
         'Inventory.Manage',
+        'Recipe.Read',
+        'Recipe.Manage',
         'Dashboard.Access'
       ]
     });

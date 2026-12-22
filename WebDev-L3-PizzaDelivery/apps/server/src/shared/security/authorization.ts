@@ -14,6 +14,8 @@ export const PERMISSIONS = [
   'Orders.Manage',
   'Inventory.Read',
   'Inventory.Manage',
+  'Recipe.Read',
+  'Recipe.Manage',
   'Dashboard.Access'
 ] as const;
 
@@ -35,6 +37,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<UserRole, readonly Permission[]>>
     'Orders.Manage',
     'Inventory.Read',
     'Inventory.Manage',
+    'Recipe.Read',
+    'Recipe.Manage',
     'Dashboard.Access'
   ]
 };
