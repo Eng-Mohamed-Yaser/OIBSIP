@@ -1,7 +1,7 @@
-import pino from 'pino';
+import pino, { type LoggerOptions } from 'pino';
 import { env } from './env.js';
 
-export const logger = pino({
+export const loggerOptions: LoggerOptions = {
   level: env.LOG_LEVEL,
   redact: {
     paths: [
@@ -19,10 +19,13 @@ export const logger = pino({
       '*.verificationToken',
       '*.verificationUrl',
       '*.emailVerificationTokenHash',
+      '*.resetToken',
       '*.cookie'
     ],
     censor: '[REDACTED]'
   },
   base: { service: 'oibsip-api', environment: env.NODE_ENV },
   timestamp: pino.stdTimeFunctions.isoTime
-});
+};
+
+export const logger = pino(loggerOptions);

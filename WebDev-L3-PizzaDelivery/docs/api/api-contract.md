@@ -221,6 +221,8 @@ This example reflects the backend foundation's documented behavior. Verify it ag
 
 **Important:** Do not claim that an email was sent when delivery failed. The external response must preserve the approved anti-enumeration behavior without making a false delivery claim.
 
+**Open conflict (project-owner decision required):** this rule conflicts with the owner-approved §6.5 forgot-password message, which is returned even when configured-provider delivery fails; see §6.5 for the recorded conflict and pending decision.
+
 ### 6.2 Email Verification
 
 **Method:** `POST`\
@@ -273,7 +275,7 @@ The complete endpoint authorization matrix is maintained in `docs/security/autho
 
 ### 6.5 Password Recovery and Reset (FR-02)
 
-**Contract Status:** Approved — explicitly approved by the project owner on 2026-12-22. Implemented on `development`.
+**Contract Status:** Approved — explicitly approved by the project owner on 2026-12-22. Implemented on `development`. One contract-wording conflict with §6.1 is recorded below and requires a project-owner decision; the approved runtime message is unchanged.
 
 **Approval record:**
 - Decision owner: Project owner
@@ -331,6 +333,9 @@ When email delivery is not configured, the `503` response is returned **before a
 - After successful delivery, the replacement token hash/expiry is persisted conditionally on the account still being active and verified, replacing any previous token under the single-token policy. Rotation failures are logged safely without token values and do not change the neutral response.
 - The reset email carries the reset URL built from `PASSWORD_RESET_URL` with the token as the `token` query parameter and the expiration duration in minutes.
 - No database schema or index change was introduced; the existing fields, partial unique index, and sensitive-field redaction are reused.
+- Residual timing side channel: unknown or ineligible accounts return immediately after lookup, while eligible accounts wait for synchronous email delivery and conditional token rotation before receiving the same response body. Response-body neutrality is not timing resistance. This timing difference is an inherent residual risk of the approved synchronous-delivery contract; explicit project-owner risk acceptance or a timing-mitigation decision is required. Equalizing response timing or moving delivery off the request path requires explicit project-owner approval.
+
+**Open contract wording conflict (project-owner decision required):** `docs/api/api-contract.md` §6.1 states, "Do not claim that an email was sent when delivery failed." The owner-approved §6.5 message is `"If an account exists for that email, a password reset email has been sent."`, and the approved neutral `202` behavior returns that same message for configured-provider delivery failure and post-delivery rotation failure. These statements conflict. The implementation preserves the explicitly approved §6.5 message unchanged; no wording change has been made. The project owner must decide whether to (a) keep the §6.5 message and clarify that the §6.1 rule applies only to registration/verification, or (b) change the approved §6.5 message/wording so the response does not claim delivery on failure (which would change the approved contract).
 
 #### 6.5.2 Reset Password
 
@@ -379,7 +384,7 @@ When email delivery is not configured, the `503` response is returned **before a
 - On success, existing authentication cookies presented to the endpoint are cleared and no new login cookies are issued; the user logs in again with the new password.
 - The response never includes the reset token, the new password, or password/token hashes. Failed reset attempts do not clear cookies.
 
-**Acceptance tests:** `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set and Redis), `apps/server/src/modules/identity/auth.forgot-password.rate-limit.test.ts`, `apps/server/src/modules/identity/auth.reset-password.rate-limit.test.ts`, `apps/server/src/modules/identity/email/email-sender.test.ts`, and `apps/server/src/config/env.test.ts`.
+**Acceptance tests:** `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set only; no Redis usage), `apps/server/src/modules/identity/auth.forgot-password.rate-limit.test.ts`, `apps/server/src/modules/identity/auth.reset-password.rate-limit.test.ts`, `apps/server/src/modules/identity/email/email-sender.test.ts`, `apps/server/src/config/logger.test.ts`, and `apps/server/src/config/env.test.ts`. Redis coverage is provided only by the integration tests that actually use it (`infrastructure/infrastructure.integration.test.ts` and `lifecycle.integration.test.ts`), not by the password-reset suite.
 
 ## 7. API Contract Inventory
 

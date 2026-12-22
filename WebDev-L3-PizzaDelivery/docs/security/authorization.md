@@ -132,9 +132,9 @@ Boundary requirements for the real-time implementation phase (from `requirement.
 | `src/shared/security/authorization.test.ts` | Exact approved permission list and role matrix; deny-by-default for unknown roles/permissions; ownership comparison |
 | `src/middleware/authorize.test.ts` | All 11 permissions against customer and admin; anonymous `401`; `403 FORBIDDEN` envelope; persisted-role enforcement; query/header/body role hints ignored; unknown role/permission denied; suspended/unverified/revoked sessions rejected |
 | `src/middleware/authenticate.test.ts` | Preserved authentication-to-authorization handoff and existing role gate behavior (import path updated only) |
-| `src/modules/identity/auth.authorization.integration.test.ts` | Real MongoDB replica set + Redis: two-customer `/auth/me` isolation with manipulated identifiers/role hints; real login sessions for customer vs admin permission matrix; unapproved persisted role; logout/suspension revocation on protected routes; alternate methods and unregistered admin paths `404` |
+| `src/modules/identity/auth.authorization.integration.test.ts` | Real MongoDB replica set only (no Redis usage): two-customer `/auth/me` isolation with manipulated identifiers/role hints; real login sessions for customer vs admin permission matrix; unapproved persisted role; logout/suspension revocation on protected routes; alternate methods and unregistered admin paths `404` |
 
-Verification commands and results are recorded in §9 of `docs/backend-fundations/backend-foundation.md` and in the IAM Step 4 handoff report. Integration tests ran against the real local MongoDB replica set (`rs0`) and Redis test database; no service mocks were used.
+Verification commands and results are recorded in §9 of `docs/backend-fundations/backend-foundation.md` and in the IAM Step 4 handoff report. This authorization integration suite ran against the real local MongoDB replica set (`rs0`) only, with no Redis usage and no service mocks. Redis is exercised only by the infrastructure and lifecycle integration suites (`src/infrastructure/infrastructure.integration.test.ts` and `src/lifecycle.integration.test.ts`).
 
 ## 9. Unresolved decisions and owner actions
 

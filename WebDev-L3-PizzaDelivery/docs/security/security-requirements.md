@@ -65,10 +65,13 @@ The system must:
 - Token handling: reset tokens use 32 cryptographically random bytes (base64url); only the SHA-256 hash and expiry are persisted (`passwordResetTokenHash`/`passwordResetExpiresAt`); raw tokens are never stored, returned in responses, or logged. Tokens expire after `PASSWORD_RESET_TOKEN_TTL_MINUTES` (default 20) and are single-use.
 - Enumeration resistance: unknown, ineligible (pending, suspended, unverified), and delivery-failure cases return the same neutral `202` response; an unconfigured email provider returns `503 EMAIL_DELIVERY_NOT_CONFIGURED` before account lookup. Only `active` + `emailVerified` accounts can receive a reset email or consume a token.
 - Token state and delivery: email delivery is attempted synchronously through `EmailSender.sendPasswordResetEmail` before persistence; a failed delivery writes no new token and preserves any previously valid token; a successful new request replaces the previous token. Delivery and rotation failures are logged safely without raw tokens, email addresses, or provider error details.
+- Residual timing side channel: unknown or ineligible forgot-password requests return after the account lookup, while eligible accounts await synchronous email delivery and conditional token rotation before returning the same response body. Response-body neutrality is not timing resistance. This timing difference is an inherent residual risk of the approved synchronous-delivery contract; explicit project-owner risk acceptance or a timing-mitigation decision is required. Equalizing response timing or moving delivery off the request path requires explicit project-owner approval.
+- Logging: `apps/server/src/config/logger.ts` redacts `*.resetToken` alongside existing token fields; `apps/server/src/config/logger.test.ts` verifies that a logged password-reset message object emits `[REDACTED]` and not the raw token.
+- Open contract wording conflict (project-owner decision required): `docs/api/api-contract.md` §6.1 says not to claim that an email was sent when delivery failed, while the owner-approved §6.5 message `"If an account exists for that email, a password reset email has been sent."` is returned even for configured-provider delivery/rotation failure. The implementation retains the approved §6.5 message unchanged pending project-owner resolution recorded in `docs/api/api-contract.md` §6.5.
 - Reset atomicity: in a MongoDB replica-set transaction, the password is hashed with the existing Argon2id hasher before the transaction, and the unexpired token is atomically consumed while `passwordHash` is updated and every not-yet-revoked refresh session is revoked with reason `password_changed`; concurrent reuse succeeds at most once and losers receive the generic `400 INVALID_RESET_TOKEN`. Invalid, expired, reused, or ineligible tokens return the same `400 INVALID_RESET_TOKEN` envelope.
 - Cookies: successful reset clears existing authentication cookies and issues no new login cookies; failed attempts do not clear cookies.
 - Configuration: `PASSWORD_RESET_URL` defaults to `http://localhost:5173/reset-password` for local development and must be a non-localhost URL in production (startup validation rejects localhost in production); the reset email contains the reset URL and expiration information.
-- Verification evidence: `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set and Redis), `auth.forgot-password.rate-limit.test.ts`, `auth.reset-password.rate-limit.test.ts`, `email/email-sender.test.ts`, and `config/env.test.ts`; results recorded in `docs/backend-fundations/backend-foundation.md` §9.
+- Verification evidence: `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set only; no Redis usage), `auth.forgot-password.rate-limit.test.ts`, `auth.reset-password.rate-limit.test.ts`, `email/email-sender.test.ts`, `config/logger.test.ts`, and `config/env.test.ts`; results recorded in `docs/backend-fundations/backend-foundation.md` §9.
 
 ## 4. Authorization and Ownership
 
@@ -105,7 +108,7 @@ Do not invent role names, permission names, or endpoint-specific status codes. U
 - Administrative operations: no administrative HTTP endpoints are implemented; public registration cannot create an admin account and the approved permission policy denies customers and unknown roles. Administrative provisioning remains pending an approved protected workflow.
 - Real-time: Socket.IO is not initialized or exposed; no unauthenticated real-time events exist. Authorization requirements for the future real-time phase are recorded in `docs/security/authorization.md` §6.
 - Full endpoint matrix, resource ownership matrix, threat assessment, and unresolved decisions: `docs/security/authorization.md`.
-- Verification evidence: unit and real MongoDB/Redis integration suites recorded in `docs/backend-fundations/backend-foundation.md` §9.
+- Verification evidence: unit tests and real-service integration suites recorded in `docs/backend-fundations/backend-foundation.md` §9. The authorization integration suite uses the real MongoDB replica set only; Redis is exercised only by the infrastructure and lifecycle integration suites (`src/infrastructure/infrastructure.integration.test.ts` and `src/lifecycle.integration.test.ts`).
 
 ### 4.2 Final IAM security verification (IAM Step 5 — 2026-12-22)
 
@@ -332,7 +335,7 @@ Do not implement a new upload mechanism or storage provider without approval if 
 | Payments         | Verification and idempotency tests                 | Track per integration |
 | Inventory        | Transaction and duplicate-operation tests          | Track per feature     |
 | Real-time events | Connection and event authorization tests           | Track per feature     |
-| Logging          | Sensitive-data redaction tests                     | Redaction config reviewed; raw verification/reset token log assertions exist; track per feature |
+| Logging          | Sensitive-data redaction tests                     | Redaction config reviewed; raw verification/reset token log assertions and `config/logger.test.ts` `resetToken` redaction test exist; track per feature |
 | Dependencies     | Executed dependency audit                          | Verified 2026-12-22 (`npm audit`: 0 vulnerabilities); track per release |
 | File uploads     | Validation and access-control tests                | When implemented      |
 
