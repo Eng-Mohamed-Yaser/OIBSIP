@@ -8,6 +8,11 @@ import * as refreshSessionRepository from '../repositories/refresh-session.repos
 import * as userRepository from '../repositories/user.repository.js';
 import { DUMMY_PASSWORD_HASH, type PasswordHasher } from '../security/password.js';
 import {
+  IP_ADDRESS_MAX_LENGTH,
+  USER_AGENT_MAX_LENGTH,
+  truncateMetadata
+} from '../security/metadata.js';
+import {
   generateRefreshToken,
   generateSessionFamilyId,
   hashRefreshToken,
@@ -61,16 +66,6 @@ export interface RefreshInput {
 export interface LogoutInput {
   refreshToken?: string | undefined;
   accessToken?: string | undefined;
-}
-
-const USER_AGENT_MAX_LENGTH = 512;
-const IP_ADDRESS_MAX_LENGTH = 64;
-
-function truncateMetadata(value: string | undefined, maxLength: number): string | undefined {
-  if (value === undefined) return undefined;
-  const normalized = value.trim();
-  if (normalized.length === 0) return undefined;
-  return normalized.slice(0, maxLength);
 }
 
 // Internal marker used to abort the rotation transaction when the presented session was

@@ -9,6 +9,11 @@ import {
 } from '../../middleware/rate-limit.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import {
+  IP_ADDRESS_MAX_LENGTH,
+  USER_AGENT_MAX_LENGTH,
+  truncateMetadata
+} from './security/metadata.js';
+import {
   clearAuthCookies,
   readAccessTokenCookie,
   readRefreshTokenCookie,
@@ -35,16 +40,9 @@ function validatedBody<T>(req: Request, schema: ZodType<T>): T {
   return schema.parse(validated?.body);
 }
 
-function truncateMetadata(value: string | undefined, maxLength: number): string | undefined {
-  if (value === undefined) return undefined;
-  const normalized = value.trim();
-  if (normalized.length === 0) return undefined;
-  return normalized.slice(0, maxLength);
-}
-
 function requestMetadata(req: Request): { userAgent?: string; ipAddress?: string } {
-  const userAgent = truncateMetadata(req.get('user-agent'), 512);
-  const ipAddress = truncateMetadata(req.ip, 64);
+  const userAgent = truncateMetadata(req.get('user-agent'), USER_AGENT_MAX_LENGTH);
+  const ipAddress = truncateMetadata(req.ip, IP_ADDRESS_MAX_LENGTH);
   return {
     ...(userAgent === undefined ? {} : { userAgent }),
     ...(ipAddress === undefined ? {} : { ipAddress })
