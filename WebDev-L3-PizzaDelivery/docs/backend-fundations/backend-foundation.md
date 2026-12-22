@@ -161,14 +161,21 @@ react({
 | `LOG_LEVEL` | `debug` | Pino log level |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window (15 minutes) |
 | `RATE_LIMIT_MAX` | `300` | Requests allowed per window per client |
-| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | Stricter auth endpoint rate-limit window |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | Stricter auth endpoint rate-limit window (register/verify-email) |
 | `AUTH_RATE_LIMIT_MAX` | `30` | Auth endpoint requests allowed per window per client |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000` | Login endpoint rate-limit window |
+| `LOGIN_RATE_LIMIT_MAX` | `10` | Login requests allowed per window per IP |
+| `AUTHENTICATED_RATE_LIMIT_WINDOW_MS` | `60000` | Authenticated-user rate-limit window |
+| `AUTHENTICATED_RATE_LIMIT_MAX` | `100` | Requests allowed per window per authenticated account |
+| `JWT_ACCESS_SECRET` | dev-only default | HMAC signing secret, min 32 chars; a non-default value is mandatory in production |
+| `JWT_ACCESS_TTL_MINUTES` | `60` | Access token lifetime |
+| `REFRESH_TOKEN_TTL_DAYS` | `3` | Refresh token/session lifetime (rotation issues a fresh expiry) |
 | `EMAIL_PROVIDER` | `unconfigured` | Only the unconfigured placeholder is supported until a provider adapter is approved |
 | `EMAIL_FROM` | unset | Optional sender address for a future provider adapter |
 | `EMAIL_VERIFICATION_URL` | `http://localhost:5173/verify-email` | Base URL used to build verification links |
 | `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` | `1440` | Verification token lifetime (24 hours) |
-| `PASSWORD_HASH_MEMORY_COST` | `19456` | Argon2id memory cost in KiB |
-| `PASSWORD_HASH_TIME_COST` | `2` | Argon2id iteration count |
+| `PASSWORD_HASH_MEMORY_COST` | `65536` | Argon2id memory cost in KiB (64 MiB) |
+| `PASSWORD_HASH_TIME_COST` | `3` | Argon2id iteration count |
 | `PASSWORD_HASH_PARALLELISM` | `1` | Argon2id parallelism |
 
 ### Frontends (`apps/client/customer/.env.example`, `apps/client/admin/.env.example`)
@@ -260,6 +267,21 @@ Readiness reports only MongoDB and Redis connectivity. It does not verify Razorp
 - `POST /api/v1/auth/verify-email` - atomically consumes an unexpired verification token hash, activates only a pending account, and clears the verification hash and expiry. Invalid, expired, reused, and suspended-account attempts receive the same generic error.
 - Verification tokens are generated from 32 cryptographically random bytes and only the SHA-256 hash and expiry are persisted. Token hashes are single-use and never returned by the API, and raw tokens are never persisted, returned, or logged.
 - No email provider is implemented yet. The provider-independent `EmailSender` boundary uses an explicit unconfigured adapter that returns HTTP 503 (`EMAIL_DELIVERY_NOT_CONFIGURED`); pending registration delivery failure attempts compensating cleanup, while pending-account recovery delivery failure leaves the previously stored token unchanged and the account eligible for a later retry.
+
+## 8.1 Authentication and Session Management (IAM Step 3)
+
+> **Documentation status note:** The Step 3 behavioral parameters below (token lifetimes, cookie attributes, Argon2id cost, rate limits, and the login/refresh/logout/me endpoint contracts) were supplied with the Step 3 implementation task. They are recorded here as implemented behavior; the prior approved documents did not contain endpoint contracts or decision IDs for these endpoints. Project-owner approval/confirmation of these contract details is still required.
+
+- `POST /api/v1/auth/login` - body `{ email, password }` (`email` normalized; `password` non-empty, max 128; unknown fields rejected). Login is rate-limited to 10 requests/minute/IP by default. Success returns `200` with `{ user }` (public profile only) and sets two HttpOnly, `SameSite=Strict` cookies: `oibsip_access_token` (JWT HS256, `Path=/api/v1`, 60-minute lifetime) and `oibsip_refresh_token` (opaque 256-bit random token, `Path=/api/v1/auth`, 3-day lifetime). `Secure` is set when `NODE_ENV=production` (TLS deployments); local HTTP development/tests omit it. Tokens never appear in response bodies.
+- Login failures (unknown email, wrong password, pending/unverified account, suspended account) all return `401` with the identical body `{"success":false,"message":"Invalid email or password","data":{"code":"INVALID_CREDENTIALS"}}` and no cookies. Unknown-email attempts verify against a fixed Argon2id dummy hash to reduce timing differences. Only `active` + `emailVerified` accounts can obtain sessions. Successful login records `lastLoginAt`.
+- Refresh tokens are stored only as SHA-256 hashes in `refreshSessions` with `userId`, `familyId`, `expiresAt`, `consumedAt`, `revokedAt`, `revocationReason`, `replacedBySessionId`, `userAgent`, and `ipAddress`. No schema or index changes were made.
+- `POST /api/v1/auth/refresh` - reads the refresh cookie and rotates on every successful use: a new session is created in the same family, the presented session is atomically marked consumed with `replacedBySessionId`, and new access/refresh cookies are issued. Re-presenting a consumed token (including losing a concurrent refresh race) revokes the entire family with reason `reuse_detected` and returns `401 INVALID_REFRESH_TOKEN`; access tokens bound to revoked sessions are rejected immediately. Expired, missing, revoked, or ineligible-account sessions return `401 INVALID_REFRESH_TOKEN`, and auth cookies are cleared on failure.
+- `POST /api/v1/auth/logout` - revokes the session matching the presented refresh cookie with reason `logout`, clears both cookies, and returns `200` `{ "status": "logged_out" }`. Idempotent without a cookie. Access tokens bound to the revoked session fail on the next request.
+- `GET /api/v1/auth/me` - requires a valid access cookie and enforces the authenticated-user limit (100 requests/minute/account, keyed by account id). The access token is verified, then the account and bound session are loaded from the database on every request. Role and status come from `Account.Role`/persisted status, never from token claims alone; suspended/unverified accounts, revoked/expired/mismatched sessions, and malformed tokens return `401 UNAUTHENTICATED`. Returns `200` with `{ user }`.
+- Reusable authorization middleware `authenticate` and `authorizeRoles(...roles)` are provided; missing authentication returns `401 UNAUTHENTICATED`, insufficient role returns `403 FORBIDDEN`.
+- Argon2id defaults were updated to 64 MiB memory, 3 iterations, parallelism 1. Password hashing now also exposes verification with malformed hashes treated as non-matches.
+- Logger redaction now also covers `set-cookie` headers and access/refresh token fields.
+- New dependency: `jsonwebtoken` (`^9.0.3`) with `@types/jsonwebtoken`; `npm audit` reported 0 vulnerabilities after install.
 
 ## 9. Verification Results
 
