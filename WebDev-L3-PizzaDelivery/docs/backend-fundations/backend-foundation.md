@@ -290,37 +290,31 @@ Readiness reports only MongoDB and Redis connectivity. It does not verify Razorp
 
 ## 9. Verification Results
 
-Executed on `development` from `WebDev-L3-PizzaDelivery/`:
+Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 against real local infrastructure:
 
-| Check | Result |
-|---|---|
-| `npm install` / workspace resolution (`npm ls --workspaces --depth=0`) | Passed; all six workspaces linked |
-| `npm run lint` | Passed with no errors or warnings |
-| `npm run typecheck` | Passed for `@oibsip/api`, `@oibsip/customer-web`, `@oibsip/admin-web` |
-| `npm test` | Passed: 2 test files, 4 tests (liveness, readiness when disconnected, 404 envelope, rate limit 429) |
-| `npm run build` | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
-| React Compiler activation | Verified in both apps via Vite-transformed `App.tsx` (compiler runtime + `_c` memo cache) and production bundle inspection |
-| Frontend dev-server smoke check | Both apps returned HTTP 200 for `/`, SPA fallback route, and `/src/App.tsx`; compiler output present |
-| Shared package resolution | Node ESM imports resolved all three; TypeScript probes passed from both Customer and API contexts |
-| Invalid API environment (`NODE_ENV=invalid`) | Exited with status 1 and printed the Zod validation error (fail-fast behavior) |
-| MongoDB connectivity (`127.0.0.1:27017`) | Unavailable: `ECONNREFUSED 127.0.0.1:27017` |
-| Redis connectivity (`127.0.0.1:6379`) | Unavailable: `ECONNREFUSED 127.0.0.1:6379` |
-| Docker service startup | Not possible: Docker daemon is not running in this environment |
+| Command | Exit code | Result |
+|---|---|---|
+| `npm run typecheck` | 0 | Passed for `@oibsip/api`, `@oibsip/customer-web`, and `@oibsip/admin-web` |
+| `npm run lint` | 0 | Passed with no errors or warnings |
+| `npm test` | 0 | Passed: 14 test files, 63 tests |
+| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 6 test files, 74 tests against real local MongoDB replica set and Redis |
+| `npm run build` | 0 | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
+| `npm audit` | 0 | Passed: `found 0 vulnerabilities` |
+| Local service availability probe | 0 | MongoDB replica set `rs0` with primary `127.0.0.1:27017`; Redis `PING` returned `PONG` at `127.0.0.1:6379` |
 
-Because MongoDB and Redis were unavailable, live API startup, live readiness checks against running services, and integration tests against replica-set MongoDB and Redis were **not** executed during initial foundation validation. Health-endpoint behavior was validated through the Supertest suite instead.
+The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3.
 
-> **Phase 3.1 update:** Local MongoDB replica set and Redis-compatible infrastructure were verified, dependency audit findings were reviewed, backend lifecycle behavior was hardened, and integration tests were added. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for current results and remaining limitations.
+> **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations; the table above records the current Step 3 verification evidence.
 
 ## 9. Known Limitations and Unresolved Issues
 
-- MongoDB and Redis are unavailable locally, so integration tests and live API startup/graceful-shutdown verification against real connections remain pending.
+- Integration tests require a local MongoDB replica set and Redis; they cannot be reported as passing when those services are unavailable.
 - Socket.IO initialization is deferred until the real JWT authentication and socket authorization boundary exists; do not expose unauthenticated order events.
 - Worker processors and retry/backoff/dead-letter policies are deferred until event contracts are finalized.
-- Request correlation IDs are not yet implemented. Feature-specific rate limits for authentication and other sensitive endpoints should be added with the Identity & Access module; only a global baseline limiter exists now.
-- Centralized request schemas for feature endpoints are not yet defined (the validation middleware is in place).
-- `npm audit` reports 9 vulnerabilities in the dependency tree (4 moderate, 1 high, 4 critical). No automatic or forced upgrades were applied during foundation validation.
+- Request correlation IDs are not yet implemented. Authentication rate limits and request-validation schemas exist for the implemented identity endpoints; other sensitive endpoints will add their own as introduced.
+- `npm audit` reports 0 vulnerabilities as of the 2026-12-22 verification run.
 - npm warns that install scripts for `esbuild` and `msgpackr-extract` are not covered by allowScripts; builds and tests succeeded regardless.
-- No business modules or business pages are implemented.
+- No ordering, menu, payment, or other business modules/pages are implemented beyond the identity foundation.
 
 ## 10. Next Implementation Sequence
 
