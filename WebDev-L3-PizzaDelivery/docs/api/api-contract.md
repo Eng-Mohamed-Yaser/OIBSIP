@@ -239,7 +239,13 @@ The exact request schema, success response, and HTTP status mappings must be rec
 
 ### 6.3 Login, Refresh, Logout, and Current Session (IAM Step 3)
 
-These endpoints were implemented in IAM Step 3. **Contract Status: Implemented — Pending Owner Approval** (these contracts were supplied with the Step 3 task rather than pre-existing in this registry).
+These endpoints were implemented in IAM Step 3. **Contract Status: Approved** — explicitly approved by the project owner on 2026-12-22.
+
+**Approval record:**
+- Decision owner: Project owner
+- Approval status: Approved
+- Approval date: 2026-12-22
+- Approved scope: login/refresh/logout/me contracts and error/status mappings; access JWT 60-minute and refresh session 3-day lifetimes; HttpOnly `SameSite=Strict` cookies with `Secure` in production; login 10/min/IP, global 300/15-minute, and authenticated 100/min/account rate limits; Argon2id defaults 64 MiB / 3 iterations / parallelism 1; `jsonwebtoken` `^9.0.3` dependency; consumed-session access-token rejection; access-cookie logout fallback; and `TRUST_PROXY_HOPS` (default `0`; production must set the approved proxy hop count).
 
 | Method | Path | Authentication | Rate limit | Success | Errors |
 |---|---|---|---|---|---|
@@ -258,10 +264,10 @@ Add an entry for each endpoint as it is approved.
 | -------------- | ------- | --------------------------- | ----------------------- | ----------------------- | ------------------------------- |
 | Authentication | POST    | `/api/v1/auth/register`     | Verify current contract | Public                  | Registration restrictions apply |
 | Authentication | POST    | `/api/v1/auth/verify-email` | Verify current contract | Public token-based flow | Verification rules apply        |
-| Authentication | POST    | `/api/v1/auth/login`        | Implemented — Pending Owner Approval | Public (rate-limited) | Active verified accounts only |
-| Authentication | POST    | `/api/v1/auth/refresh`      | Implemented — Pending Owner Approval | Refresh cookie | Active verified accounts only |
-| Authentication | POST    | `/api/v1/auth/logout`       | Implemented — Pending Owner Approval | Optional refresh cookie | Revokes bound session |
-| Authentication | GET     | `/api/v1/auth/me`           | Implemented — Pending Owner Approval | Access cookie | Any authenticated active account |
+| Authentication | POST    | `/api/v1/auth/login`        | Approved | Public (rate-limited) | Active verified accounts only |
+| Authentication | POST    | `/api/v1/auth/refresh`      | Approved | Refresh cookie | Active verified accounts only |
+| Authentication | POST    | `/api/v1/auth/logout`       | Approved | Optional refresh cookie; valid access cookie fallback | Revokes bound session |
+| Authentication | GET     | `/api/v1/auth/me`           | Approved | Access cookie | Any authenticated active account |
 | Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Customer       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Cart           | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
