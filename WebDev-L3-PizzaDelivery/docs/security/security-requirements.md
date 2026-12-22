@@ -59,6 +59,17 @@ The system must:
 - Verify authentication failures do not expose sensitive account information.
 - Verify rate limits on the applicable sensitive endpoints.
 
+### 3.1 Password recovery and reset (FR-02 — 2026-12-22)
+
+- Endpoints: `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password`, implemented against the project-owner-approved contract in `docs/api/api-contract.md` §6.5 with the shared `authRateLimiter`.
+- Token handling: reset tokens use 32 cryptographically random bytes (base64url); only the SHA-256 hash and expiry are persisted (`passwordResetTokenHash`/`passwordResetExpiresAt`); raw tokens are never stored, returned in responses, or logged. Tokens expire after `PASSWORD_RESET_TOKEN_TTL_MINUTES` (default 20) and are single-use.
+- Enumeration resistance: unknown, ineligible (pending, suspended, unverified), and delivery-failure cases return the same neutral `202` response; an unconfigured email provider returns `503 EMAIL_DELIVERY_NOT_CONFIGURED` before account lookup. Only `active` + `emailVerified` accounts can receive a reset email or consume a token.
+- Token state and delivery: email delivery is attempted synchronously through `EmailSender.sendPasswordResetEmail` before persistence; a failed delivery writes no new token and preserves any previously valid token; a successful new request replaces the previous token. Delivery and rotation failures are logged safely without raw tokens, email addresses, or provider error details.
+- Reset atomicity: in a MongoDB replica-set transaction, the password is hashed with the existing Argon2id hasher before the transaction, and the unexpired token is atomically consumed while `passwordHash` is updated and every not-yet-revoked refresh session is revoked with reason `password_changed`; concurrent reuse succeeds at most once and losers receive the generic `400 INVALID_RESET_TOKEN`. Invalid, expired, reused, or ineligible tokens return the same `400 INVALID_RESET_TOKEN` envelope.
+- Cookies: successful reset clears existing authentication cookies and issues no new login cookies; failed attempts do not clear cookies.
+- Configuration: `PASSWORD_RESET_URL` defaults to `http://localhost:5173/reset-password` for local development and must be a non-localhost URL in production (startup validation rejects localhost in production); the reset email contains the reset URL and expiration information.
+- Verification evidence: `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set and Redis), `auth.forgot-password.rate-limit.test.ts`, `auth.reset-password.rate-limit.test.ts`, `email/email-sender.test.ts`, and `config/env.test.ts`; results recorded in `docs/backend-fundations/backend-foundation.md` §9.
+
 ## 4. Authorization and Ownership
 
 ### Requirements
@@ -103,6 +114,7 @@ Do not invent role names, permission names, or endpoint-specific status codes. U
 - Account management: the only implemented surface is the existing authenticated profile read (`GET /api/v1/auth/me`) and persisted preferences accepted at registration. Password recovery/reset is confirmed by FR-02, the architecture, and the database contract, but no API contract (paths, schemas, status codes, rate limits, reset URL/TTL configuration, email content, eligibility rules) is approved. It is **Blocked** pending project-owner approval; no endpoint was invented.
 - Baseline HTTP security tests added in `apps/server/src/app.security.test.ts`: Helmet security headers and removal of `x-powered-by`; configured CORS origin with credentials; absence of CORS allow headers for unapproved origins; rejection of JSON bodies over the 1 MB limit.
 - Existing authentication, session, and authorization suites remain green; verification evidence is in `docs/backend-fundations/backend-foundation.md` §9.
+- **Status update (2026-12-22):** FR-02 password recovery/reset has since been approved by the project owner and implemented under `docs/api/api-contract.md` §6.5 and `docs/backend-fundations/backend-foundation.md` §8.4; the password-recovery/reset portion of the blocked note above is superseded (see §3.1). Profile editing, authenticated password change, email change, account deletion, and session-management contracts remain pending owner approval (owner decision 7).
 
 ## 5. Input Validation and Injection Prevention
 
@@ -311,16 +323,16 @@ Do not implement a new upload mechanism or storage provider without approval if 
 
 | Security area    | Minimum verification evidence                      | Status                |
 | ---------------- | -------------------------------------------------- | --------------------- |
-| Authentication   | Password, token, registration, account-state tests | Verified for implemented IAM Step 5 scope; password recovery/reset blocked on missing approved API contract |
+| Authentication   | Password, token, registration, account-state tests | Verified for implemented IAM scope including FR-02 password recovery/reset (see §3.1); profile/account-management flows pending approved contracts |
 | Authorization    | Role, permission, ownership tests                  | Verified for implemented IAM Step 4 scope (identity profile + policy/middleware; business modules not implemented) |
 | Input validation | Invalid input and injection tests                  | Verified for implemented IAM endpoints (strict Zod schemas, boundary/mass-assignment/oversized-body tests); track per feature |
 | Browser security | XSS, CORS, CSRF, cookie, header checks             | Verified for implemented API baseline (Helmet headers, CORS allow-list, HttpOnly/SameSite cookie tests); XSS/CSRF/UI track per feature |
 | Secrets          | Repository and log inspection                      | Startup validation verified; no committed secrets; redaction config reviewed; track per release |
-| Rate limiting    | Global and feature-specific tests                  | Verified for implemented IAM endpoints (global, auth, login, authenticated); password recovery limit pending contract |
+| Rate limiting    | Global and feature-specific tests                  | Verified for implemented IAM endpoints (global, auth shared by register/verify-email/forgot-password/reset-password, login, authenticated) |
 | Payments         | Verification and idempotency tests                 | Track per integration |
 | Inventory        | Transaction and duplicate-operation tests          | Track per feature     |
 | Real-time events | Connection and event authorization tests           | Track per feature     |
-| Logging          | Sensitive-data redaction tests                     | Redaction config reviewed and raw-token log assertion exists; track per feature |
+| Logging          | Sensitive-data redaction tests                     | Redaction config reviewed; raw verification/reset token log assertions exist; track per feature |
 | Dependencies     | Executed dependency audit                          | Verified 2026-12-22 (`npm audit`: 0 vulnerabilities); track per release |
 | File uploads     | Validation and access-control tests                | When implemented      |
 

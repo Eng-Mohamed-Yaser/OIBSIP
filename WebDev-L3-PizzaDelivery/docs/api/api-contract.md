@@ -271,6 +271,116 @@ These routes are already documented in `docs/backend-fundations/backend-foundati
 
 The complete endpoint authorization matrix is maintained in `docs/security/authorization.md` §3.
 
+### 6.5 Password Recovery and Reset (FR-02)
+
+**Contract Status:** Approved — explicitly approved by the project owner on 2026-12-22. Implemented on `development`.
+
+**Approval record:**
+- Decision owner: Project owner
+- Approval status: Approved
+- Approval date: 2026-12-22
+- Related requirement: FR-02 `User Authentication` (`docs/requirements/requirement.md` §4) — "Support password recovery and reset"; FR-10 lists password reset as a transactional email.
+- Approved scope: the two endpoint paths and methods below; strict request DTOs; response envelopes, HTTP status codes, error codes, and exact neutral success message; reuse of the existing `authRateLimiter` with no dedicated rate-limit configuration; `PASSWORD_RESET_TOKEN_TTL_MINUTES` default `20`; `PASSWORD_RESET_URL` environment-configured URL with a localhost development default and a production non-localhost requirement; eligibility limited to `active` + `emailVerified` accounts; synchronous delivery through the existing `EmailSender` interface extended with `sendPasswordResetEmail` (no BullMQ workers, queues, or new email infrastructure); token-state behavior (send before persist; failed delivery writes no new token and preserves any previously valid token; a successful new request replaces the previous token; failures logged safely); clearing existing auth cookies on successful reset and issuing no new login cookies; a minimal reset email containing the reset URL and expiration information with no template engine or localization subsystem; and no database schema or index changes.
+
+#### 6.5.1 Request Password Reset
+
+**Method:** `POST`
+**Path:** `/api/v1/auth/forgot-password`
+**Authentication:** Public
+**Rate limit:** Existing `authRateLimiter` (default 30 requests / 15 minutes / IP; shared with the other auth endpoints that use it)
+**Success status:** `202`
+
+**Request body schema (strict):**
+
+| Field | Type | Constraints |
+|---|---|---|
+| `email` | string | Trimmed, lowercased, valid email address, max 254 characters |
+
+Unknown fields are rejected with the standard validation error.
+
+**Neutral success response (`202`):**
+
+```json
+{
+  "success": true,
+  "message": "If an account exists for that email, a password reset email has been sent.",
+  "data": {
+    "status": "accepted"
+  }
+}
+```
+
+The same neutral response is returned for a known eligible account, an unknown email, an ineligible account (pending, suspended, or not email-verified), and a configured-provider delivery failure or post-delivery rotation failure. The response does not confirm account existence, eligibility, or delivery outcome.
+
+**Error responses:**
+
+| Condition | HTTP status | Response body |
+|---|---|---|
+| Request validation failure | `400` | Standard validation envelope (`success: false`, `message: "Request validation failed"`, `data` with validation details) |
+| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": null }` |
+| Email delivery provider not configured | `503` | `{ "success": false, "message": "Email delivery is not configured", "data": { "code": "EMAIL_DELIVERY_NOT_CONFIGURED" } }` |
+
+When email delivery is not configured, the `503` response is returned **before account lookup** for both known and unknown email addresses. Unexpected server errors use the standard `500` envelope.
+
+**Behavior:**
+
+- Only `active` + `emailVerified` accounts receive a reset email.
+- A reset token is generated from 32 cryptographically random bytes (base64url); only its SHA-256 hash and expiry are persisted in `passwordResetTokenHash` / `passwordResetExpiresAt`. Raw tokens are never stored, returned by the API, or logged.
+- Expiry is `PASSWORD_RESET_TOKEN_TTL_MINUTES` from the request time; default `20` minutes.
+- Email delivery is attempted synchronously through `EmailSender.sendPasswordResetEmail` before token persistence. Delivery failure writes no new token state, leaves any previously delivered token unchanged, and is logged safely without the raw token, email address, or provider error details.
+- After successful delivery, the replacement token hash/expiry is persisted conditionally on the account still being active and verified, replacing any previous token under the single-token policy. Rotation failures are logged safely without token values and do not change the neutral response.
+- The reset email carries the reset URL built from `PASSWORD_RESET_URL` with the token as the `token` query parameter and the expiration duration in minutes.
+- No database schema or index change was introduced; the existing fields, partial unique index, and sensitive-field redaction are reused.
+
+#### 6.5.2 Reset Password
+
+**Method:** `POST`
+**Path:** `/api/v1/auth/reset-password`
+**Authentication:** Public token-based flow
+**Rate limit:** Existing `authRateLimiter` (default 30 requests / 15 minutes / IP)
+**Success status:** `200`
+
+**Request body schema (strict):**
+
+| Field | Type | Constraints |
+|---|---|---|
+| `token` | string | Trimmed, 1–512 characters |
+| `password` | string | 8–128 characters, at least one letter and one number |
+
+`confirmPassword` is not accepted; unknown fields are rejected with the standard validation error.
+
+**Success response (`200`):**
+
+```json
+{
+  "success": true,
+  "message": "Password reset successful",
+  "data": {
+    "status": "password_reset"
+  }
+}
+```
+
+**Error responses:**
+
+| Condition | HTTP status | Response body |
+|---|---|---|
+| Request validation failure | `400` | Standard validation envelope (`success: false`, `message: "Request validation failed"`, `data` with validation details) |
+| Invalid, expired, reused, or ineligible-account token | `400` | `{ "success": false, "message": "Invalid or expired password reset token", "data": { "code": "INVALID_RESET_TOKEN" } }` |
+| Auth rate limit exceeded | `429` | `{ "success": false, "message": "Too many requests. Please try again later.", "data": null }` |
+| Unexpected server error | `500` | `{ "success": false, "message": "Internal server error", "data": null }` |
+
+**Behavior:**
+
+- The password is hashed with the existing Argon2id hasher before the transaction starts.
+- A MongoDB replica-set transaction atomically consumes the matching unexpired reset token hash on an active, email-verified account, updates `passwordHash`, clears `passwordResetTokenHash` and `passwordResetExpiresAt`, and revokes every not-yet-revoked refresh session for the account with revocation reason `password_changed`.
+- Concurrent consumption attempts against the same token succeed at most once; losing requests roll back and receive the same generic `400 INVALID_RESET_TOKEN` response.
+- If the account is no longer active/verified or any step fails, the transaction rolls back; no password change or session revocation survives.
+- On success, existing authentication cookies presented to the endpoint are cleared and no new login cookies are issued; the user logs in again with the new password.
+- The response never includes the reset token, the new password, or password/token hashes. Failed reset attempts do not clear cookies.
+
+**Acceptance tests:** `apps/server/src/modules/identity/auth.password-reset.integration.test.ts` (real MongoDB replica set and Redis), `apps/server/src/modules/identity/auth.forgot-password.rate-limit.test.ts`, `apps/server/src/modules/identity/auth.reset-password.rate-limit.test.ts`, `apps/server/src/modules/identity/email/email-sender.test.ts`, and `apps/server/src/config/env.test.ts`.
+
 ## 7. API Contract Inventory
 
 Add an entry for each endpoint as it is approved.
@@ -285,6 +395,8 @@ Add an entry for each endpoint as it is approved.
 | Authentication | POST    | `/api/v1/auth/verify-email` | Verify current contract | Public token-based flow | Verification rules apply        |
 | Authentication | POST    | `/api/v1/auth/login`        | Approved | Public (rate-limited) | Active verified accounts only |
 | Authentication | POST    | `/api/v1/auth/refresh`      | Approved | Refresh cookie | Active verified accounts only |
+| Authentication | POST    | `/api/v1/auth/forgot-password` | Approved | Public (rate-limited) | Active verified accounts receive reset email; neutral response for all eligible outcomes |
+| Authentication | POST    | `/api/v1/auth/reset-password`  | Approved | Public token-based flow (rate-limited) | Valid unexpired single-use token; consumes token, updates password, revokes sessions |
 | Authentication | POST    | `/api/v1/auth/logout`       | Approved | Optional refresh cookie; valid access cookie fallback | Revokes bound session |
 | Authentication | GET     | `/api/v1/auth/me`           | Approved | Access cookie | Any authenticated active account; self profile only |
 | Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
@@ -299,6 +411,8 @@ Add an entry for each endpoint as it is approved.
 Endpoint authorization details and the approved role/permission matrix are maintained in `docs/security/authorization.md`. No endpoint contract, status code, schema, role, or permission was changed by IAM Step 4.
 
 IAM Step 5 (2026-12-22) documentation review confirmed that no account-management or password-recovery/reset endpoint contract is approved. FR-02 password recovery/reset, profile/preferences update, authenticated password change, email change, account deletion, and session-management flows remain unimplemented pending project-owner approval of their endpoint methods/paths, schemas, status codes, rate limits, reset URL/TTL configuration, email content, and eligibility rules (see `docs/backend-fundations/backend-foundation.md` §8.3). No contract was inferred or added.
+
+**Status update (2026-12-22):** FR-02 password recovery/reset was subsequently approved by the project owner and implemented; see §6.5 and `docs/backend-fundations/backend-foundation.md` §8.4. Profile/preferences update, authenticated password change, email change, account deletion, and session-management contracts remain pending owner approval.
 
 Do not fill missing endpoint definitions with assumptions.
 

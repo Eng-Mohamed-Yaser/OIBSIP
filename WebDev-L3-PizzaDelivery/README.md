@@ -6,7 +6,7 @@ The platform is planned around a MERN stack with TypeScript across the frontend 
 
 ## Core Capabilities
 
-- Customer registration, email verification, authentication, and session management.
+- Customer registration, email verification, authentication, session management, and password recovery/reset.
 - Ready-made pizza catalog and custom pizza builder.
 - Persistent authenticated-user shopping carts.
 - Backend-authoritative pricing and checkout validation.
@@ -67,4 +67,4 @@ Project documentation is maintained under `Docs/`:
 
 ## Project Status
 
-Requirements, system architecture, and all six database groups are approved. Phase 3 — Backend Foundation & Project Setup is validated, and Phase 3.1 — Infrastructure Readiness is complete for local development infrastructure (MongoDB replica set + Redis, integration tests, lifecycle checks). IAM Steps 2–4 are implemented and verified on `development`: customer registration and email verification, authentication and refresh-session management, and centralized authorization (see `docs/backend-fundations/backend-foundation.md` §8–8.2). IAM Step 5 confirmed that account management is limited to the existing authenticated profile read (`/api/v1/auth/me`) and persisted preferences; password recovery/reset is blocked pending an approved API contract and owner decisions (§8.3). No business modules are implemented yet.
+Requirements, system architecture, and all six database groups are approved. Phase 3 — Backend Foundation & Project Setup is validated, and Phase 3.1 — Infrastructure Readiness is complete for local development infrastructure (MongoDB replica set + Redis, integration tests, lifecycle checks). IAM Steps 2–4 are implemented and verified on `development`: customer registration and email verification, authentication and refresh-session management, and centralized authorization (see `docs/backend-fundations/backend-foundation.md` §8–8.2). IAM Step 5 confirmed that account management is limited to the existing authenticated profile read (`/api/v1/auth/me`) and persisted preferences. FR-02 password recovery/reset is now implemented and verified on `development` under the project-owner-approved contract (`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`; see `docs/api/api-contract.md` §6.5 and `docs/backend-fundations/backend-foundation.md` §8.4). Remaining account-management contracts (profile/preferences update, authenticated password change, email change, account deletion, session management) are still pending owner approval. No business modules are implemented yet.

@@ -162,7 +162,7 @@ react({
 | `LOG_LEVEL` | `debug` | Pino log level |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | Rate-limit window (15 minutes) |
 | `RATE_LIMIT_MAX` | `300` | Requests allowed per window per client |
-| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | Stricter auth endpoint rate-limit window (register/verify-email) |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | Stricter auth endpoint rate-limit window (register, verify-email, forgot-password, reset-password) |
 | `AUTH_RATE_LIMIT_MAX` | `30` | Auth endpoint requests allowed per window per client |
 | `LOGIN_RATE_LIMIT_WINDOW_MS` | `60000` | Login endpoint rate-limit window |
 | `LOGIN_RATE_LIMIT_MAX` | `10` | Login requests allowed per window per IP |
@@ -175,6 +175,8 @@ react({
 | `EMAIL_FROM` | unset | Optional sender address for a future provider adapter |
 | `EMAIL_VERIFICATION_URL` | `http://localhost:5173/verify-email` | Base URL used to build verification links |
 | `EMAIL_VERIFICATION_TOKEN_TTL_MINUTES` | `1440` | Verification token lifetime (24 hours) |
+| `PASSWORD_RESET_URL` | `http://localhost:5173/reset-password` | Base URL used to build password reset links; production rejects localhost URLs |
+| `PASSWORD_RESET_TOKEN_TTL_MINUTES` | `20` | Password reset token lifetime in minutes (1–1440; owner-approved default 20) |
 | `PASSWORD_HASH_MEMORY_COST` | `65536` | Argon2id memory cost in KiB (64 MiB) |
 | `PASSWORD_HASH_TIME_COST` | `3` | Argon2id iteration count |
 | `PASSWORD_HASH_PARALLELISM` | `1` | Argon2id parallelism |
@@ -346,23 +348,42 @@ Added baseline security tests in `apps/server/src/app.security.test.ts`: Helmet 
 6. Eligibility rules for pending, unverified, suspended, or already-active accounts.
 7. Whether profile editing, password change, email change, account deletion, or session listing/management are in scope and, if so, their approved contracts; the current docs do not define them.
 
+> **Status update (2026-12-22):** The project owner subsequently approved FR-02 password recovery/reset, which was implemented under that approval (see §8.4 and `docs/api/api-contract.md` §6.5). Owner decisions 1–6 are resolved by that approval: (1) endpoints `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password`; (2) strict request schemas, neutral `202` forgot-password response, `200` reset response, and the `400 INVALID_RESET_TOKEN` / `503 EMAIL_DELIVERY_NOT_CONFIGURED` error envelopes; (3) reuse of the existing `authRateLimiter` with no dedicated configuration; (4) `PASSWORD_RESET_URL` and `PASSWORD_RESET_TOKEN_TTL_MINUTES` (default 20, owner override), with existing auth cookies cleared on successful reset and no new login cookies issued; (5) synchronous delivery through the existing `EmailSender` extended with `sendPasswordResetEmail`, a minimal reset email containing the reset URL and expiration, neutral `202` on configured-provider delivery failure with no new token written, and the `503` pre-lookup behavior when unconfigured; (6) eligibility limited to `active` + `emailVerified` accounts. Decision 7 (profile/preferences update, authenticated password change, email change, account deletion, and session listing/management contracts) remains pending owner approval and unimplemented.
+
+## 8.4 Password Recovery and Reset (FR-02)
+
+> **Approval status note:** Explicitly approved by the project owner on 2026-12-22; the contract record is in `docs/api/api-contract.md` §6.5. The owner overrode the reset token TTL default to 20 minutes.
+
+- `POST /api/v1/auth/forgot-password` - strict body `{ email }` (trimmed, lowercased, valid email, max 254 characters); uses the existing `authRateLimiter`. Returns `202` with the neutral envelope `{ success: true, message: "If an account exists for that email, a password reset email has been sent.", data: { status: "accepted" } }` for known eligible accounts, unknown emails, ineligible accounts (pending, suspended, unverified), and configured-provider delivery or rotation failures. When email delivery is unconfigured, returns `503` `{ success: false, message: "Email delivery is not configured", data: { code: "EMAIL_DELIVERY_NOT_CONFIGURED" } }` before account lookup for both known and unknown emails.
+- Only `active` + `emailVerified` accounts are eligible to receive a reset email or consume a reset token.
+- Reset tokens reuse `generateVerificationToken()` (32 random bytes, base64url) and `hashVerificationToken()` (SHA-256 hex). Only `passwordResetTokenHash`/`passwordResetExpiresAt` are persisted, using the existing partial unique index and sensitive-field redaction; no schema or index changes were made. The token TTL is `PASSWORD_RESET_TOKEN_TTL_MINUTES` (default 20). Raw tokens are never stored, returned by the API, or logged.
+- Token-state behavior: delivery is attempted synchronously via `EmailSender.sendPasswordResetEmail` (`{ to, firstName, resetToken, expiresInMinutes }`) before persistence, with the reset URL built from `PASSWORD_RESET_URL` and the token as the `token` query parameter. Failed delivery writes no new token and preserves any previously valid token; a successful new request conditionally replaces the previous token on an account still active and verified. Delivery and rotation failures are logged safely with no raw token, email address, or provider error details, and never alter the neutral response.
+- Email boundary: the existing `EmailSender` interface was extended with `sendPasswordResetEmail` and the unconfigured adapter supports it; no provider, queue, worker, template engine, or localization subsystem was added. A minimal reset email carries the reset URL and expiration duration.
+- Environment configuration: `PASSWORD_RESET_URL` defaults to `http://localhost:5173/reset-password` in development and is rejected at startup in production when it points to localhost; `PASSWORD_RESET_TOKEN_TTL_MINUTES` is validated as an integer from 1 to 1440 with default 20.
+- `POST /api/v1/auth/reset-password` - strict body `{ token, password }` (`token` trimmed, 1–512 characters; `password` 8–128 characters with at least one letter and one digit); uses the existing `authRateLimiter`. Success returns `200` `{ success: true, message: "Password reset successful", data: { status: "password_reset" } }`. Invalid, expired, reused, or ineligible-account tokens return `400` `{ success: false, message: "Invalid or expired password reset token", data: { code: "INVALID_RESET_TOKEN" } }`.
+- Reset flow: the password is hashed with the existing Argon2id hasher before the transaction; a MongoDB replica-set transaction atomically consumes the matching unexpired token hash on an active, email-verified account, updates `passwordHash`, clears the reset hash and expiry, and revokes all not-yet-revoked refresh sessions with reason `password_changed`. Concurrent consumption succeeds at most once; losing attempts roll back and return `400 INVALID_RESET_TOKEN`. If session revocation or any transaction step fails, the transaction rolls back and no password change or revocation persists.
+- On successful reset the existing authentication cookies are cleared and no new login cookies are issued; failed reset attempts do not clear cookies. Access tokens bound to revoked sessions and old refresh cookies are rejected afterward; the user logs in again with the new password.
+- Repository/service additions: `findPasswordResetTargetByEmail`, `rotatePasswordResetTokenByEmail`, and `consumePasswordResetTokenAndUpdatePassword` in `user.repository.ts`; `revokeAllForUser` in `refresh-session.repository.ts`; `requestPasswordReset` and `resetPassword` in `auth.service.ts`; validation schemas in `validators/auth.schemas.ts`; routes in `auth.routes.ts`. No dependencies or database schema/index changes were introduced.
+
 ## 9. Verification Results
 
-Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 after IAM Step 5 against real local infrastructure:
+### FR-02 and final workspace verification (2026-12-22)
+
+Executed on `development` from `WebDev-L3-PizzaDelivery/` after implementing FR-02 password recovery/reset against real local infrastructure:
 
 | Command | Exit code | Result |
 |---|---|---|
 | `npm run typecheck` | 0 | Passed for `@oibsip/api`, `@oibsip/customer-web`, and `@oibsip/admin-web` |
 | `npm run lint` | 0 | Passed with no errors or warnings |
-| `npm test` | 0 | Passed: 17 test files, 80 tests (includes new HTTP baseline security suite) |
-| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 7 test files, 79 tests against real local MongoDB replica set and Redis |
+| `npm test` | 0 | Passed: 19 test files, 87 tests |
+| `npm run test:integration` | 0 | Passed: 8 test files, 90 tests against real local MongoDB replica set and Redis |
 | `npm run build` | 0 | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
-| `npm audit` | 0 | `found 0 vulnerabilities` |
-| Local service availability probe | 0 | MongoDB reachable at `127.0.0.1:27017`; Redis reachable at `127.0.0.1:6379`; integration suite used replica set `rs0` and Redis test database 15 |
 
-The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. Authorization middleware unit tests use the repository's existing mocked-repository convention for unit isolation; real-database identity/session authorization behavior is covered by `auth.authorization.integration.test.ts`. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3–5.
+`npm audit` was not rerun for FR-02 because no dependencies were added or changed; the last audit on 2026-12-22 reported `found 0 vulnerabilities` (historical Step 5 run below).
 
-> **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations; the table above records the current Step 5 verification evidence.
+The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. FR-02 integration/security coverage is in `apps/server/src/modules/identity/auth.password-reset.integration.test.ts`; dedicated rate-limit tests are `auth.forgot-password.rate-limit.test.ts` and `auth.reset-password.rate-limit.test.ts` (kept as separate files because `vi.resetModules()` in a combined file re-registers Mongoose models). Authorization middleware unit tests use the repository's existing mocked-repository convention for unit isolation; real-database identity/session authorization behavior is covered by `auth.authorization.integration.test.ts`. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope.
+
+> **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations. Historical IAM Step 5 evidence (typecheck/lint/build exit 0; 17 unit test files / 80 tests; 7 integration test files / 79 tests; `npm audit` `found 0 vulnerabilities`) is superseded by the current table above; the Step 5 scope and review findings remain in §8.3.
 
 ## 9. Known Limitations and Unresolved Issues
 
@@ -373,7 +394,7 @@ The integration suite used the real local MongoDB replica set `rs0` (per-run tes
 - `npm audit` reports 0 vulnerabilities as of the 2026-12-22 verification run.
 - npm warns that install scripts for `esbuild` and `msgpackr-extract` are not covered by allowScripts; builds and tests succeeded regardless.
 - No ordering, menu, payment, or other business modules/pages are implemented beyond the identity foundation. Authorization policies for those modules exist centrally but their endpoints and ownership enforcement must be implemented and verified when each module is introduced; see `docs/security/authorization.md` §9 for pending owner decisions.
-- Password recovery/reset (FR-02), profile editing, authenticated password change, email change, account deletion, and session-management endpoints are not implemented because no approved API contracts define them; see §8.3 for the required owner decisions.
+- Password recovery/reset (FR-02) is implemented under §8.4 and `docs/api/api-contract.md` §6.5. Profile editing, authenticated password change, email change, account deletion, and session-management endpoints are not implemented because no approved API contracts define them; see §8.3 for the required owner decisions (decision 7).
 - Malformed/oversized JSON and unapproved-origin CORS requests currently use the generic `500` envelope pending approved status-code mappings; see §8.3 observations.
 
 ## 10. Next Implementation Sequence
