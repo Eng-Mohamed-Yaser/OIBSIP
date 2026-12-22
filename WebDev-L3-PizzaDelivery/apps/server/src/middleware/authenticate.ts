@@ -72,14 +72,3 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
     next(error);
   }
 };
-
-export function authorizeRoles(...allowedRoles: readonly UserRole[]): RequestHandler {
-  return (req, _res, next) => {
-    const auth = getRequestAuth(req);
-    if (!auth) return next(unauthenticatedError());
-    if (!allowedRoles.includes(auth.role)) {
-      return next(new AppError(403, 'Forbidden', 'FORBIDDEN'));
-    }
-    return next();
-  };
-}

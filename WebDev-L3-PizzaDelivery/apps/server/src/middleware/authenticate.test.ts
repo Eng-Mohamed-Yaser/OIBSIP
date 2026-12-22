@@ -17,7 +17,8 @@ vi.mock('../modules/identity/repositories/refresh-session.repository.js', () => 
 
 import { env } from '../config/env.js';
 import { errorHandler } from './error-handler.js';
-import { authenticate, authorizeRoles, getRequestAuth } from './authenticate.js';
+import { authenticate, getRequestAuth } from './authenticate.js';
+import { authorizeRoles } from './authorize.js';
 import { ACCESS_TOKEN_COOKIE } from '../modules/identity/security/cookies.js';
 import { signAccessToken } from '../modules/identity/security/tokens.js';
 

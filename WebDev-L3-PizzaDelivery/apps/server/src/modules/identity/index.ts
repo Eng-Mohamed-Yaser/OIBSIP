@@ -17,8 +17,19 @@ export type {
   RegisterInput,
   VerifyEmailInput
 } from './services/auth.service.js';
-export { authenticate, authorizeRoles, getRequestAuth } from '../../middleware/authenticate.js';
+export { authenticate, getRequestAuth } from '../../middleware/authenticate.js';
 export type { AuthContext } from '../../middleware/authenticate.js';
+export { authorize, authorizeRoles } from '../../middleware/authorize.js';
+export {
+  PERMISSIONS,
+  ROLE_PERMISSIONS,
+  getRolePermissions,
+  hasPermission,
+  isPermission,
+  isResourceOwner,
+  isUserRole
+} from '../../shared/security/authorization.js';
+export type { Permission } from '../../shared/security/authorization.js';
 export {
   ACCESS_TOKEN_COOKIE,
   REFRESH_TOKEN_COOKIE,
