@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { registerBodySchema, verifyEmailBodySchema } from './auth.schemas.js';
+import { loginBodySchema, registerBodySchema, verifyEmailBodySchema } from './auth.schemas.js';
 
 function validRegistration() {
   return {
@@ -26,6 +26,20 @@ describe('identity validation schemas', () => {
       preferredLanguage: 'ar',
       preferredTheme: 'dark'
     });
+  });
+
+  it('normalizes login email and accepts an arbitrary non-empty password', () => {
+    const parsed = loginBodySchema.parse({ email: '  Sara@Example.COM ', password: 'x' });
+
+    expect(parsed).toEqual({ email: 'sara@example.com', password: 'x' });
+  });
+
+  it('rejects empty credentials and unknown login fields', () => {
+    expect(loginBodySchema.safeParse({ email: 'sara@example.com', password: '' }).success).toBe(false);
+    expect(loginBodySchema.safeParse({ email: 'not-an-email', password: 'x' }).success).toBe(false);
+    expect(
+      loginBodySchema.safeParse({ email: 'sara@example.com', password: 'x', role: 'admin' }).success
+    ).toBe(false);
   });
 
   it.each(['role', 'status', 'emailVerified', 'passwordHash', 'emailVerificationTokenHash'])(

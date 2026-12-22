@@ -10,3 +10,7 @@ process.env.INTEGRATION_REDIS_DB = new URL(process.env.REDIS_URL).pathname.repla
 // Integration suites exercise many authentication requests; the stricter auth limiter is covered
 // by its own unit test with a small explicit limit.
 process.env.AUTH_RATE_LIMIT_MAX = '1000';
+// Login and authenticated-user limits are verified by focused unit tests; integration suites make
+// many login/authenticated requests from one IP and one account.
+process.env.LOGIN_RATE_LIMIT_MAX = '1000';
+process.env.AUTHENTICATED_RATE_LIMIT_MAX = '1000';
