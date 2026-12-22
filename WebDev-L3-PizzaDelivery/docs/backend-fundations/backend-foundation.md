@@ -281,28 +281,39 @@ Readiness reports only MongoDB and Redis connectivity. It does not verify Razorp
 - `POST /api/v1/auth/logout` - revokes the session matching the presented refresh cookie with reason `logout`, clears both cookies, and returns `200` `{ "status": "logged_out" }`. If the refresh cookie is absent or does not match a session but a valid access cookie is present, the token is verified and the session bound to its `sid` is revoked instead. Idempotent without cookies. Access tokens bound to the revoked session fail on the next request.
 - `GET /api/v1/auth/me` - requires a valid access cookie and enforces the authenticated-user limit (100 requests/minute/account, keyed by account id). The access token is verified, then the account and bound session are loaded from the database on every request. Role and status come from `Account.Role`/persisted status, never from token claims alone; suspended/unverified accounts, consumed/revoked/expired/mismatched sessions, and malformed tokens return `401 UNAUTHENTICATED`. Returns `200` with `{ user }`.
 - Trusted proxies are configured explicitly with validated `TRUST_PROXY_HOPS` (default `0`, disabling `trust proxy`). Production deployments behind a TLS-terminating reverse proxy must set this to the approved hop count so login/global rate-limit keys and session IP metadata use the forwarded client address; without configuration, `X-Forwarded-For` headers are ignored.
-- Reusable authorization middleware `authenticate` and `authorizeRoles(...roles)` are provided; missing authentication returns `401 UNAUTHENTICATED`, insufficient role returns `403 FORBIDDEN`.
+- Reusable authorization middleware `authenticate` and `authorizeRoles(...roles)` are provided; missing authentication returns `401 UNAUTHENTICATED`, insufficient role returns `403 FORBIDDEN`. IAM Step 4 adds centralized `authorize(permission)` with the approved permission matrix in `docs/security/authorization.md`.
 - Argon2id defaults were updated to 64 MiB memory, 3 iterations, parallelism 1. Password hashing now also exposes verification with malformed hashes treated as non-matches.
 - Logger redaction now also covers `set-cookie` headers and access/refresh token fields.
 - New dependency: `jsonwebtoken` (`^9.0.3`) with `@types/jsonwebtoken`; `npm audit` reported 0 vulnerabilities after install.
 - Pending-account recovery handles post-delivery verification-token rotation failures without exposing tokens: if the conditional rotation returns `null`, a warning is logged with a neutral reason; if it throws, an error is logged with only the user id and error name. In both cases the response remains the neutral `202` registration envelope and the previously stored token remains unchanged and eligible for retry.
 - Production environment validation rejects both the development default and the `.env.example` placeholder value for `JWT_ACCESS_SECRET`.
 
+## 8.2 Authorization and Access Control (IAM Step 4)
+
+> The detailed endpoint authorization matrix, approved role/permission definitions, resource ownership matrix, administrative capability matrix, real-time assessment, threat assessment, and unresolved decisions are maintained in `docs/security/authorization.md`.
+
+- Centralized policy module `apps/server/src/shared/security/authorization.ts` defines exactly the approved permission identifiers (`Products.Read/Create/Update/Delete`, `Orders.Create/ReadOwn/ReadAll/Manage`, `Inventory.Read/Manage`, `Dashboard.Access`) and the exact `customer`/`admin` matrix from `docs/requirements/requirement.md` §6.3 and `docs/architecture/system-architecture.txt` §7.3. Roles are not hierarchical. `hasPermission` and `isUserRole` deny unknown roles, unknown permissions, and malformed values by default. `isResourceOwner` compares the trusted authenticated user id with the persisted owner id.
+- Authorization middleware `apps/server/src/middleware/authorize.ts` separates authorization from authentication (`middleware/authenticate.ts`). `authorize(permission)` enforces the centralized permission policy; `authorizeRoles(...roles)` preserves the existing explicit role gate. Both evaluate the database-backed `AuthContext` and return `401 UNAUTHENTICATED` / `403 FORBIDDEN` with the standard envelope. `authorizeRoles` and the policy helpers are re-exported from the identity module index.
+- Existing endpoints were classified without adding or changing endpoint contracts. Public: `GET /`, `GET /api/v1/health/live`, `GET /api/v1/health/ready`, `GET /api/v1/health`, `POST /api/v1/auth/register`, `POST /api/v1/auth/verify-email`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`. Authenticated: `GET /api/v1/auth/me` (self profile only, derived from `auth.userId`; no id parameter). No administrative, order, cart, catalog, payment, inventory, or dashboard endpoints exist yet.
+- Registration continues to reject caller-supplied `role`, `status`, and `emailVerified` and always creates `customer`; authorization decisions use persisted `Account.Role` rather than JWT role claims or client-provided role hints in query parameters, headers, or bodies. No schema, index, token, cookie, response-envelope, or endpoint-contract change was made.
+- Ownership: `/api/v1/auth/me` binds the response to the server-side session identity and is integration-tested with two customers and manipulated query/header identifiers. Order/cart ownership enforcement is a documented boundary for those unimplemented modules.
+- Socket.IO is still not initialized; future real-time authorization requirements are recorded in `docs/security/authorization.md` §6. No real-time endpoints or tests were fabricated.
+
 ## 9. Verification Results
 
-Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 against real local infrastructure:
+Executed on `development` from `WebDev-L3-PizzaDelivery/` on 2026-12-22 after IAM Step 4 against real local infrastructure:
 
 | Command | Exit code | Result |
 |---|---|---|
 | `npm run typecheck` | 0 | Passed for `@oibsip/api`, `@oibsip/customer-web`, and `@oibsip/admin-web` |
 | `npm run lint` | 0 | Passed with no errors or warnings |
-| `npm test` | 0 | Passed: 14 test files, 63 tests |
-| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 6 test files, 74 tests against real local MongoDB replica set and Redis |
+| `npm test` | 0 | Passed: 16 test files, 76 tests (includes new authorization policy and middleware suites) |
+| `npm run test:integration --workspace=@oibsip/api` | 0 | Passed: 7 test files, 79 tests against real local MongoDB replica set and Redis (includes 5 new authorization integration tests) |
 | `npm run build` | 0 | Passed: API `tsc` build plus Vite production builds for Admin and Customer |
-| `npm audit` | 0 | Passed: `found 0 vulnerabilities` |
-| Local service availability probe | 0 | MongoDB replica set `rs0` with primary `127.0.0.1:27017`; Redis `PING` returned `PONG` at `127.0.0.1:6379` |
+| `npm audit` | 0 | Not rerun for Step 4; no dependency changes were made. Step 3 run reported `found 0 vulnerabilities`. |
+| Local service availability probe | 0 | MongoDB reachable at `127.0.0.1:27017`; Redis reachable at `127.0.0.1:6379`; integration suite used replica set `rs0` and Redis test database 15 |
 
-The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3.
+The integration suite used the real local MongoDB replica set `rs0` (per-run test database) and Redis test database 15; no service mocks were used. Authorization middleware unit tests use the repository's existing mocked-repository convention for unit isolation; real-database identity/session authorization behavior is covered by `auth.authorization.integration.test.ts`. The suite still emits pre-existing Mongoose deprecation warnings for the `new` option in `user.repository.ts`; tests pass and the warning is out of scope for IAM Step 3/4.
 
 > **Historical note:** The earlier foundation-phase validation ran when local MongoDB and Redis were unavailable. See [Phase 3.1 — Infrastructure Readiness](infrastructure-readiness.md) for that phase's results and remaining limitations; the table above records the current Step 3 verification evidence.
 
@@ -314,7 +325,7 @@ The integration suite used the real local MongoDB replica set `rs0` (per-run tes
 - Request correlation IDs are not yet implemented. Authentication rate limits and request-validation schemas exist for the implemented identity endpoints; other sensitive endpoints will add their own as introduced.
 - `npm audit` reports 0 vulnerabilities as of the 2026-12-22 verification run.
 - npm warns that install scripts for `esbuild` and `msgpackr-extract` are not covered by allowScripts; builds and tests succeeded regardless.
-- No ordering, menu, payment, or other business modules/pages are implemented beyond the identity foundation.
+- No ordering, menu, payment, or other business modules/pages are implemented beyond the identity foundation. Authorization policies for those modules exist centrally but their endpoints and ownership enforcement must be implemented and verified when each module is introduced; see `docs/security/authorization.md` §9 for pending owner decisions.
 
 ## 10. Next Implementation Sequence
 

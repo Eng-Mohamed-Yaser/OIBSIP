@@ -256,18 +256,37 @@ These endpoints were implemented in IAM Step 3. **Contract Status: Approved** �
 
 Request body for login is strictly `{ email, password }` (email trimmed/lowercased; password non-empty, max 128). Tokens are delivered only in HttpOnly cookies and never returned in bodies or logs. `Secure` is set in production. Access tokens are JWTs verified against the database account (`Account.Role`) and bound refresh session on every request; revocation and consumption are immediate, so the previous session's access token is rejected as soon as refresh rotation commits. Refresh rotation runs in a replica-set transaction that atomically creates the replacement session and consumes the presented one; a conflict rolls back and revokes the family as reuse. Argon2id defaults: 64 MiB, 3 iterations, parallelism 1. Replay of a consumed refresh token revokes the whole rotation family and returns `401`. Session metadata truncates `User-Agent` to 512 characters and IP address to 64 characters. Trusted proxies are configured with `TRUST_PROXY_HOPS` (default `0`, disabled); production deployments behind a proxy must set the approved hop count so client IP rate limiting and session metadata are accurate.
 
+Authorization for these endpoints is unchanged: `/login`, `/refresh`, and `/logout` reject ineligible/suspended/unverified accounts through their documented contracts; `/me` requires a valid access cookie and returns only the authenticated account. IAM Step 4 added the centralized permission policy (`authorize(permission)`) and separated role/permission authorization middleware; the full endpoint matrix, role/permission definitions, ownership rules, and security assessment are recorded in `docs/security/authorization.md`.
+
+### 6.4 Foundation and Health Endpoints
+
+These routes are already documented in `docs/backend-fundations/backend-foundation.md` §7 and are registered in the current application. Their authorization classification is **Public** (no authentication or role required) and they expose no user-owned or sensitive business data.
+
+| Method | Path | Purpose | Authentication | Authorization |
+| --- | --- | --- | --- | --- |
+| `GET` | `/` | Service name/version information | Public | None |
+| `GET` | `/api/v1/health/live` | Process liveness | Public | None |
+| `GET` | `/api/v1/health/ready` | Dependency readiness | Public | None |
+| `GET` | `/api/v1/health` | Aggregate dependency health | Public | None |
+
+The complete endpoint authorization matrix is maintained in `docs/security/authorization.md` §3.
+
 ## 7. API Contract Inventory
 
 Add an entry for each endpoint as it is approved.
 
 | Module         | Method  | Path                        | Contract status         | Authentication          | Authorization                   |
 | -------------- | ------- | --------------------------- | ----------------------- | ----------------------- | ------------------------------- |
-| Authentication | POST    | `/api/v1/auth/register`     | Verify current contract | Public                  | Registration restrictions apply |
+| Foundation     | GET     | `/`                         | Draft — documented in foundation | Public                  | Public informational route      |
+| Health         | GET     | `/api/v1/health/live`       | Draft — documented in foundation | Public                  | Public liveness check           |
+| Health         | GET     | `/api/v1/health/ready`      | Draft — documented in foundation | Public                  | Public readiness check          |
+| Health         | GET     | `/api/v1/health`            | Draft — documented in foundation | Public                  | Public health aggregate         |
+| Authentication | POST    | `/api/v1/auth/register`     | Verify current contract | Public                  | Registration restrictions apply; role fixed to `customer` |
 | Authentication | POST    | `/api/v1/auth/verify-email` | Verify current contract | Public token-based flow | Verification rules apply        |
 | Authentication | POST    | `/api/v1/auth/login`        | Approved | Public (rate-limited) | Active verified accounts only |
 | Authentication | POST    | `/api/v1/auth/refresh`      | Approved | Refresh cookie | Active verified accounts only |
 | Authentication | POST    | `/api/v1/auth/logout`       | Approved | Optional refresh cookie; valid access cookie fallback | Revokes bound session |
-| Authentication | GET     | `/api/v1/auth/me`           | Approved | Access cookie | Any authenticated active account |
+| Authentication | GET     | `/api/v1/auth/me`           | Approved | Access cookie | Any authenticated active account; self profile only |
 | Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Customer       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Cart           | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
@@ -276,6 +295,8 @@ Add an entry for each endpoint as it is approved.
 | Payments       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Inventory      | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Admin          | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
+
+Endpoint authorization details and the approved role/permission matrix are maintained in `docs/security/authorization.md`. No endpoint contract, status code, schema, role, or permission was changed by IAM Step 4.
 
 Do not fill missing endpoint definitions with assumptions.
 

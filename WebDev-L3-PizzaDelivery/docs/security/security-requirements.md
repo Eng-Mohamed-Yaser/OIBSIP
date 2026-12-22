@@ -86,6 +86,16 @@ Authorization policies must be centralized rather than scattered across route ha
 
 Do not invent role names, permission names, or endpoint-specific status codes. Use the approved requirements and API contract.
 
+### 4.1 Implementation status (IAM Step 4 — 2026-12-22)
+
+- Centralized policy: `apps/server/src/shared/security/authorization.ts` implements the approved `customer`/`admin` permission matrix from `requirement.md` §6.3 / architecture §7.3 with deny-by-default handling for unknown roles or permissions.
+- Authorization middleware: `apps/server/src/middleware/authorize.ts` provides permission-based `authorize(permission)` and role-based `authorizeRoles(...roles)`, both evaluated against the database-backed authentication context with `401 UNAUTHENTICATED` / `403 FORBIDDEN` standard envelopes. Authentication and authorization responsibilities are separated.
+- Ownership: the implemented profile endpoint (`GET /api/v1/auth/me`) derives identity solely from the authenticated session and accepts no resource identifier; client-supplied user ids and role hints are ignored (integration-tested with two customers). The reusable ownership comparison helper is unit-tested. Order, cart, and other user-owned resources are not implemented yet; their ownership rules are recorded as implementation boundaries in `docs/security/authorization.md`.
+- Administrative operations: no administrative HTTP endpoints are implemented; public registration cannot create an admin account and the approved permission policy denies customers and unknown roles. Administrative provisioning remains pending an approved protected workflow.
+- Real-time: Socket.IO is not initialized or exposed; no unauthenticated real-time events exist. Authorization requirements for the future real-time phase are recorded in `docs/security/authorization.md` §6.
+- Full endpoint matrix, resource ownership matrix, threat assessment, and unresolved decisions: `docs/security/authorization.md`.
+- Verification evidence: unit and real MongoDB/Redis integration suites recorded in `docs/backend-fundations/backend-foundation.md` §9.
+
 ## 5. Input Validation and Injection Prevention
 
 ### Requirements
@@ -293,8 +303,8 @@ Do not implement a new upload mechanism or storage provider without approval if 
 
 | Security area    | Minimum verification evidence                      | Status                |
 | ---------------- | -------------------------------------------------- | --------------------- |
-| Authentication   | Password, token, registration, account-state tests | Track per feature     |
-| Authorization    | Role, permission, ownership tests                  | Track per feature     |
+| Authentication   | Password, token, registration, account-state tests | Verified for IAM Step 3 scope |
+| Authorization    | Role, permission, ownership tests                  | Verified for implemented IAM Step 4 scope (identity profile + policy/middleware; business modules not implemented) |
 | Input validation | Invalid input and injection tests                  | Track per feature     |
 | Browser security | XSS, CORS, CSRF, cookie, header checks             | Track per feature     |
 | Secrets          | Repository and log inspection                      | Track per release     |
