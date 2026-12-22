@@ -9,12 +9,27 @@ import { createAuthRouter } from './modules/identity/auth.routes.js';
 import { createEmailSender } from './modules/identity/email/email-sender.js';
 import { argon2PasswordHasher } from './modules/identity/security/password.js';
 import { createAuthService, type AuthService } from './modules/identity/services/auth.service.js';
+import {
+  createAdminCatalogRouter,
+  createCatalogRouter
+} from './modules/catalog/routes/catalog.routes.js';
+import { createCatalogService, type CatalogService } from './modules/catalog/services/catalog.service.js';
+import { createAdminInventoryRouter } from './modules/inventory/routes/inventory.routes.js';
+import { createInventoryService, type InventoryService } from './modules/inventory/services/inventory.service.js';
+import {
+  createProductRecipeRouter,
+  createRecipeRouter
+} from './modules/recipe/recipe.routes.js';
+import { createRecipeService, type RecipeService } from './modules/recipe/services/recipe.service.js';
 import { notFoundHandler } from './middleware/not-found.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { apiRateLimiter } from './middleware/rate-limit.js';
 
 export interface AppDependencies {
   authService?: AuthService;
+  catalogService?: CatalogService;
+  inventoryService?: InventoryService;
+  recipeService?: RecipeService;
 }
 
 export function createApp(dependencies: AppDependencies = {}) {
@@ -25,6 +40,9 @@ export function createApp(dependencies: AppDependencies = {}) {
       emailSender: createEmailSender(),
       passwordHasher: argon2PasswordHasher
     });
+  const catalogService = dependencies.catalogService ?? createCatalogService();
+  const inventoryService = dependencies.inventoryService ?? createInventoryService();
+  const recipeService = dependencies.recipeService ?? createRecipeService();
 
   app.disable('x-powered-by');
   // Trust forwarded client addresses only when explicitly configured for the deployment proxy
@@ -48,6 +66,14 @@ export function createApp(dependencies: AppDependencies = {}) {
   });
   app.use(`${env.API_PREFIX}/health`, healthRouter);
   app.use(`${env.API_PREFIX}/auth`, createAuthRouter(authService));
+  app.use(`${env.API_PREFIX}/catalog`, createCatalogRouter(catalogService));
+  // Product-scoped Recipe routes share the /admin/catalog prefix. Mount them first with
+  // route-level auth/rate-limit middleware so non-Recipe requests fall through untouched and
+  // Recipe requests are not processed twice by the Catalog router.
+  app.use(`${env.API_PREFIX}/admin/catalog`, createProductRecipeRouter(recipeService));
+  app.use(`${env.API_PREFIX}/admin/catalog`, createAdminCatalogRouter(catalogService));
+  app.use(`${env.API_PREFIX}/admin/recipes`, createRecipeRouter(recipeService));
+  app.use(`${env.API_PREFIX}/admin/ingredients`, createAdminInventoryRouter(inventoryService));
   app.use(notFoundHandler);
   app.use(errorHandler);
 
