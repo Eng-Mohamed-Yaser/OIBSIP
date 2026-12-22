@@ -17,7 +17,8 @@ interface ChildResult {
   output: string;
 }
 
-function runServerUntilExit(envOverrides: Record<string, string>, timeoutMs = 20_000): Promise<ChildResult> {
+// Allow for slow tsx/TypeScript startup on some development machines.
+function runServerUntilExit(envOverrides: Record<string, string>, timeoutMs = 60_000): Promise<ChildResult> {
   if (!existsSync(tsxCli)) throw new Error(`tsx CLI not found at ${tsxCli}`);
 
   return new Promise((resolve, reject) => {

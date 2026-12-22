@@ -137,6 +137,68 @@ export async function verifyEmailByTokenHash(
   ).exec();
 }
 
+export interface PendingVerificationRecoveryTarget {
+  userId: Types.ObjectId;
+  email: string;
+  firstName: string;
+}
+
+// Looks up a recovery target before sending a replacement email. No token state is changed by
+// this read, so active and suspended accounts are never candidates and the existing token remains
+// usable until a replacement is actually delivered.
+export async function findPendingVerificationRecoveryTargetByEmail(
+  email: string
+): Promise<PendingVerificationRecoveryTarget | null> {
+  const user = await UserModel.findOne({
+    email: normalizeEmail(email),
+    status: 'pending',
+    emailVerified: false
+  })
+    .select('_id email firstName')
+    .exec();
+
+  if (!user) return null;
+
+  return {
+    userId: user._id,
+    email: user.email,
+    firstName: user.firstName
+  };
+}
+
+// Atomically stores a delivered replacement verification credential only for an existing pending,
+// unverified account. Active and suspended accounts are never matched, and the previous token
+// hash is invalidated in the same single-document update that stores the new hash and expiry.
+// This is called only after replacement delivery succeeds, so failed requests never write state.
+export async function rotatePendingVerificationTokenByEmail(
+  email: string,
+  tokenHash: string,
+  expiresAt: Date
+): Promise<PendingVerificationRecoveryTarget | null> {
+  const user = await UserModel.findOneAndUpdate(
+    {
+      email: normalizeEmail(email),
+      status: 'pending',
+      emailVerified: false
+    },
+    {
+      $set: {
+        emailVerificationTokenHash: tokenHash,
+        emailVerificationExpiresAt: expiresAt
+      }
+    },
+    { returnDocument: 'after', runValidators: true }
+  ).exec();
+
+  if (!user) return null;
+
+  return {
+    userId: user._id,
+    email: user.email,
+    firstName: user.firstName
+  };
+}
+
 // Compensating cleanup for a registration whose verification email could not be delivered.
 // The filter ensures only the just-created, still-pending account with that token can be removed.
 export async function deletePendingUnverifiedUser(

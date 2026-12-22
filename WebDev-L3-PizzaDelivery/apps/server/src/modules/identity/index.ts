@@ -6,7 +6,36 @@ export { UserModel, userSchema } from './models/user.model.js';
 export type { User, UserDocument } from './models/user.model.js';
 export { createAuthRouter } from './auth.routes.js';
 export { createAuthService } from './services/auth.service.js';
-export type { AuthService, RegisterInput, VerifyEmailInput } from './services/auth.service.js';
+export type {
+  AuthService,
+  IssuedTokens,
+  LoginInput,
+  LoginResult,
+  LogoutInput,
+  LogoutResult,
+  RefreshInput,
+  RegisterInput,
+  VerifyEmailInput
+} from './services/auth.service.js';
+export { authenticate, authorizeRoles, getRequestAuth } from '../../middleware/authenticate.js';
+export type { AuthContext } from '../../middleware/authenticate.js';
+export {
+  ACCESS_TOKEN_COOKIE,
+  REFRESH_TOKEN_COOKIE,
+  clearAuthCookies,
+  readAccessTokenCookie,
+  readRefreshTokenCookie,
+  setAuthCookies
+} from './security/cookies.js';
+export { DUMMY_PASSWORD_HASH } from './security/password.js';
+export {
+  generateRefreshToken,
+  generateSessionFamilyId,
+  hashRefreshToken,
+  signAccessToken,
+  verifyAccessToken
+} from './security/tokens.js';
+export type { AccessTokenClaims } from './security/tokens.js';
 export {
   buildVerificationUrl,
   createEmailSender,

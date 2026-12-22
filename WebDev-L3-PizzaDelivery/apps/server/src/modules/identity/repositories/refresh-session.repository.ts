@@ -5,6 +5,7 @@ import type { RefreshSessionRevocationReason } from '../types/identity.types.js'
 import { isDuplicateKeyError } from './mongo-errors.js';
 
 export interface CreateRefreshSessionInput {
+  sessionId?: Types.ObjectId;
   userId: Types.ObjectId | string;
   tokenHash: string;
   familyId: string;
@@ -56,6 +57,7 @@ export async function create(
   options: WriteOptions = {}
 ): Promise<RefreshSessionDocument> {
   const document = {
+    ...(input.sessionId === undefined ? {} : { _id: input.sessionId }),
     userId: input.userId,
     tokenHash: input.tokenHash,
     familyId: input.familyId,

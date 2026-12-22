@@ -237,6 +237,19 @@ Documented behavior:
 
 The exact request schema, success response, and HTTP status mappings must be recorded and approved.
 
+### 6.3 Login, Refresh, Logout, and Current Session (IAM Step 3)
+
+These endpoints were implemented in IAM Step 3. **Contract Status: Implemented — Pending Owner Approval** (these contracts were supplied with the Step 3 task rather than pre-existing in this registry).
+
+| Method | Path | Authentication | Rate limit | Success | Errors |
+|---|---|---|---|---|---|
+| `POST` | `/api/v1/auth/login` | Public | 10/min/IP (`LOGIN_RATE_LIMIT_MAX`) | `200` envelope, `data.user`, sets HttpOnly `SameSite=Strict` access (60 min) and refresh (3 day) cookies | `400` validation; `401 INVALID_CREDENTIALS` identical for unknown email, wrong password, pending, suspended; `429` |
+| `POST` | `/api/v1/auth/refresh` | Refresh cookie | Global | `200` envelope, `data.user`, rotates cookies | `401 INVALID_REFRESH_TOKEN` (missing/expired/revoked/replayed/ineligible), clears cookies |
+| `POST` | `/api/v1/auth/logout` | Public (refresh cookie optional) | Global | `200` envelope, `data: { status: "logged_out" }`, revokes session and clears cookies | None expected |
+| `GET` | `/api/v1/auth/me` | Access cookie | 100/min/authenticated account (`AUTHENTICATED_RATE_LIMIT_MAX`) | `200` envelope, `data.user` | `401 UNAUTHENTICATED`; `429` |
+
+Request body for login is strictly `{ email, password }` (email trimmed/lowercased; password non-empty, max 128). Tokens are delivered only in HttpOnly cookies and never returned in bodies or logs. `Secure` is set in production. Access tokens are JWTs verified against the database account (`Account.Role`) and bound refresh session on every request; revocation is immediate. Argon2id defaults: 64 MiB, 3 iterations, parallelism 1. Replay of a consumed refresh token revokes the whole rotation family and returns `401`.
+
 ## 7. API Contract Inventory
 
 Add an entry for each endpoint as it is approved.
@@ -245,6 +258,10 @@ Add an entry for each endpoint as it is approved.
 | -------------- | ------- | --------------------------- | ----------------------- | ----------------------- | ------------------------------- |
 | Authentication | POST    | `/api/v1/auth/register`     | Verify current contract | Public                  | Registration restrictions apply |
 | Authentication | POST    | `/api/v1/auth/verify-email` | Verify current contract | Public token-based flow | Verification rules apply        |
+| Authentication | POST    | `/api/v1/auth/login`        | Implemented — Pending Owner Approval | Public (rate-limited) | Active verified accounts only |
+| Authentication | POST    | `/api/v1/auth/refresh`      | Implemented — Pending Owner Approval | Refresh cookie | Active verified accounts only |
+| Authentication | POST    | `/api/v1/auth/logout`       | Implemented — Pending Owner Approval | Optional refresh cookie | Revokes bound session |
+| Authentication | GET     | `/api/v1/auth/me`           | Implemented — Pending Owner Approval | Access cookie | Any authenticated active account |
 | Authentication | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Customer       | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
 | Cart           | Pending | Pending                     | Pending                 | Pending                 | Pending                         |
