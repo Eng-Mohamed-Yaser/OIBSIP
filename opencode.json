@@ -1,0 +1,6 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "WebDev-L3-PizzaDelivery/Docs/engineering-standards.md"
+  ]
+}
