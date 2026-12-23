@@ -20,7 +20,19 @@ export const loggerOptions: LoggerOptions = {
       '*.verificationUrl',
       '*.emailVerificationTokenHash',
       '*.resetToken',
-      '*.cookie'
+      '*.cookie',
+      '*.to',
+      '*.email',
+      '*.recipientEmail',
+      '*.recipient',
+      '*.from',
+      '*.apiKey',
+      '*.RESEND_API_KEY',
+      '*.delivery.recipientEmail',
+      '*.delivery.recipient',
+      'emailMessage.to',
+      'emailMessage.email',
+      'emailMessage.recipientEmail'
     ],
     censor: '[REDACTED]'
   },

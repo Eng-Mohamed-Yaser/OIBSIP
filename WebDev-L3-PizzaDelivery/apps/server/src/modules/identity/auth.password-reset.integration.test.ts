@@ -226,7 +226,7 @@ describe('password recovery and reset API', () => {
     expect(await UserModel.countDocuments({ passwordResetTokenHash: { $exists: true } })).toBe(0);
   });
 
-  it('sends a minimal reset email and stores only a hashed token with the configured 20 minute TTL', async () => {
+  it('sends a minimal reset email and stores only a hashed token with the configured 10 minute TTL', async () => {
     await createAccount('sara@example.com');
     const beforeRequest = await UserModel.collection.findOne({ email: 'sara@example.com' });
 
@@ -241,7 +241,7 @@ describe('password recovery and reset API', () => {
     const message = emailSender.messages[0]!;
     expect(message.to).toBe('sara@example.com');
     expect(message.firstName).toBe('Sara');
-    expect(message.expiresInMinutes).toBe(20);
+    expect(message.expiresInMinutes).toBe(10);
     expect(message.resetToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(JSON.stringify(response.body)).not.toContain(message.resetToken);
 
@@ -253,7 +253,7 @@ describe('password recovery and reset API', () => {
     expect(JSON.stringify(raw)).not.toContain(message.resetToken);
 
     const ttlMs = env.PASSWORD_RESET_TOKEN_TTL_MINUTES * 60_000;
-    expect(env.PASSWORD_RESET_TOKEN_TTL_MINUTES).toBe(20);
+    expect(env.PASSWORD_RESET_TOKEN_TTL_MINUTES).toBe(10);
     const remainingMs = raw!.passwordResetExpiresAt!.getTime() - Date.now();
     expect(remainingMs).toBeGreaterThan(ttlMs - 60_000);
     expect(remainingMs).toBeLessThanOrEqual(ttlMs + 5_000);
