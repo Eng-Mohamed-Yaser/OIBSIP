@@ -121,7 +121,9 @@ Administrative accounts must not be created through public customer registration
 - Support password recovery and reset.
 - Validate authentication credentials on the Backend.
 
-> **Implementation reference (2026-12-22):** Password recovery and reset are implemented as `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password` under the project-owner-approved contract in `docs/api/api-contract.md` §6.5 and `docs/backend-fundations/backend-foundation.md` §8.4 (20-minute reset-token TTL; single-use hashed token; active + email-verified accounts only; all refresh sessions revoked on reset). The requirement bullets above are unchanged.
+> **Implementation reference (2026-12-22):** Password recovery and reset are implemented as `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password` under the project-owner-approved contract in `docs/api/api-contract.md` §6.5 and `docs/backend-fundations/backend-foundation.md` §8.4 (owner-approved 10-minute reset-token TTL default; single-use hashed token; active + email-verified accounts only; all refresh sessions revoked on reset). The requirement bullets above are unchanged.
+>
+> **Follow-up owner decision (2026-12-23):** The password-reset token TTL default is **10 minutes** (`PASSWORD_RESET_TOKEN_TTL_MINUTES`), superseding earlier repository wording that recorded a 20-minute default. The 2026-12-22 implementation reference above is preserved as historical context; current contract, security, backend-foundation, decision-register, environment-default, and test records consistently use the 10-minute default.
 
 ### FR-03: Product Catalog
 
