@@ -1,5 +1,5 @@
-// Outbox event persistence (approved Group 6 database contract). No worker is implemented in
-// this phase; events are written transactionally for a future reliable background processor.
+// Outbox event persistence (approved Group 6 database contract), processed asynchronously by
+// the separate BullMQ-backed outbox worker using transactional outbox state as durable truth.
 export { OutboxEventModel, outboxEventSchema } from './models/outbox-event.model.js';
 export type { OutboxEventDocument } from './models/outbox-event.model.js';
 export * as outboxRepository from './repositories/outbox.repository.js';
@@ -10,6 +10,9 @@ export {
 } from './types/outbox.types.js';
 export type {
   OutboxAggregateType,
+  OutboxClaimToken,
   OutboxEvent,
+  OutboxEventHandler,
+  OutboxEventProcessingContext,
   OutboxEventStatus
 } from './types/outbox.types.js';

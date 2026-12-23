@@ -1,9 +1,8 @@
 import type { Types } from 'mongoose';
 
-// Group 4 collection contracts follow docs/database/database-schema.md sections 10 and 13 as a
-// provisional implementation choice; the document-authority conflict for Groups 4-6 is
-// unresolved and pending project-owner confirmation (see
-// docs/implementation/order-checkout-decision-register.md). These fields reflect schema
+// Group 4 collection contracts follow docs/database/database-schema.md sections 10 and 13 and the
+// approved payment/outbox processing behavior recorded in
+// docs/implementation/notifications-email-integration.md. These fields reflect schema
 // conventions: payments use signatureVerifiedAt (Date) rather than a boolean, and webhook
 // processingStatus excludes `ignored`.
 export const PAYMENT_PROVIDERS = ['razorpay'] as const;
