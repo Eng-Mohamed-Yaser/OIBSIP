@@ -8,6 +8,7 @@ import {
   seedOrderScenario
 } from '../../test/business-fixtures.js';
 import { OrderModel } from './models/order.model.js';
+import { OutboxEventModel } from '../outbox/models/outbox-event.model.js';
 import * as orderRepository from './repositories/order.repository.js';
 import { createOrderService } from './services/order.service.js';
 
@@ -279,6 +280,64 @@ describe('order management integration (real MongoDB replica set)', () => {
       (entry) => entry.status === 'in_kitchen'
     );
     expect(kitchenEntries).toHaveLength(1);
+  });
+
+  it('emits order.status_changed outbox events only for the two notifiable transitions', async () => {
+    const admin = await createAdminUser();
+    const scenario = await seedOrderScenario({});
+    const service = createOrderService();
+    const readEvents = () =>
+      OutboxEventModel.find({
+        eventType: 'order.status_changed',
+        aggregateId: scenario.orderId
+      })
+        .sort({ createdAt: 1, _id: 1 })
+        .lean()
+        .exec();
+
+    await service.updateOrderStatus(admin.toString(), scenario.orderId.toString(), {
+      status: 'in_kitchen'
+    });
+    let events = await readEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      aggregateType: 'order',
+      aggregateId: scenario.orderId,
+      status: 'pending',
+      attempts: 0,
+      maxAttempts: 5,
+      payload: {
+        orderId: scenario.orderId.toString(),
+        fromStatus: 'order_received',
+        toStatus: 'in_kitchen'
+      }
+    });
+
+    await service.updateOrderStatus(admin.toString(), scenario.orderId.toString(), {
+      status: 'sent_to_delivery'
+    });
+    events = await readEvents();
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({
+      aggregateType: 'order',
+      aggregateId: scenario.orderId,
+      payload: {
+        orderId: scenario.orderId.toString(),
+        fromStatus: 'in_kitchen',
+        toStatus: 'sent_to_delivery'
+      }
+    });
+
+    // Delivered completes the order but must not create a notification event.
+    await service.updateOrderStatus(admin.toString(), scenario.orderId.toString(), {
+      status: 'delivered'
+    });
+    events = await readEvents();
+    expect(events).toHaveLength(2);
+    expect(events.map((event) => event.payload.toStatus)).toEqual([
+      'in_kitchen',
+      'sent_to_delivery'
+    ]);
   });
 
   it('validates identifiers, list queries, and status update payloads at runtime', async () => {

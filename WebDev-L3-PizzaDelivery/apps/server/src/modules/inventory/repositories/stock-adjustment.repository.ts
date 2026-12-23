@@ -6,6 +6,10 @@ import {
   createInventoryTransaction,
   findTransactionByIdempotencyKey
 } from './inventory-transaction.repository.js';
+import {
+  createLowStockAlertEvent,
+  isLowStockTransition
+} from '../services/low-stock-alert.js';
 import type { ManualAdjustmentType } from '../types/inventory.types.js';
 
 // Canonical comparison tuple for idempotent stock adjustments. Property order and raw JSON
@@ -162,6 +166,23 @@ export async function applyStockAdjustment(
         },
         session
       );
+
+      // 5. Emit a low-stock event only when this mutation crosses Normal -> Low. The event is
+      //    written in the same transaction as the stock change and ledger entry.
+      const availableBefore = existing.stockQuantity - existing.reservedQuantity;
+      const availableAfter = updated.stockQuantity - updated.reservedQuantity;
+      if (
+        isLowStockTransition({
+          isAvailableBefore: existing.isAvailable,
+          isAvailableAfter: updated.isAvailable,
+          availableBefore,
+          availableAfter,
+          lowStockThresholdBefore: existing.lowStockThreshold,
+          lowStockThresholdAfter: updated.lowStockThreshold
+        })
+      ) {
+        await createLowStockAlertEvent(updated._id, session);
+      }
 
       outcome = { status: 'adjusted', ingredient: updated, transaction, replayed: false };
     });

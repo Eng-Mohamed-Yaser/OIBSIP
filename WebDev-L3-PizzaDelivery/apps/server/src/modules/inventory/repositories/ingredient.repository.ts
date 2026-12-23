@@ -1,5 +1,9 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { IngredientModel, type IngredientDocument } from '../models/ingredient.model.js';
+import {
+  createLowStockAlertEvent,
+  isLowStockTransition
+} from '../services/low-stock-alert.js';
 import type {
   IngredientCategory,
   IngredientPricing,
@@ -79,22 +83,57 @@ export async function listIngredients(
 
 // Loads and saves the document so Mongoose document-level cross-field validation runs on
 // metadata updates. Stock quantities are never mutated here; they change only through the
-// transactional stock-adjustment path that writes an inventory ledger entry.
+// transactional stock-adjustment path that writes an inventory ledger entry. A threshold update
+// that crosses Normal -> Low writes its outbox event in the same transaction as the save.
 export async function updateIngredient(
   ingredientId: string | Types.ObjectId,
   updates: IngredientUpdateData
 ): Promise<IngredientDocument | null> {
   if (typeof ingredientId === 'string' && !isObjectIdString(ingredientId)) return null;
-  const document = await IngredientModel.findById(ingredientId).exec();
-  if (!document) return null;
 
-  if (updates.name !== undefined) document.name = updates.name;
-  if (updates.category !== undefined) document.category = updates.category;
-  if (updates.unit !== undefined) document.unit = updates.unit;
-  if (updates.lowStockThreshold !== undefined) document.lowStockThreshold = updates.lowStockThreshold;
-  if (updates.pricing !== undefined) document.pricing = updates.pricing;
+  const session = await mongoose.startSession();
+  let updatedDocument: IngredientDocument | null = null;
+  try {
+    await session.withTransaction(async () => {
+      const document = await IngredientModel.findById(ingredientId).session(session).exec();
+      if (!document) {
+        updatedDocument = null;
+        return;
+      }
+      const before = {
+        isAvailable: document.isAvailable,
+        available: document.stockQuantity - document.reservedQuantity,
+        lowStockThreshold: document.lowStockThreshold
+      };
 
-  return document.save();
+      if (updates.name !== undefined) document.name = updates.name;
+      if (updates.category !== undefined) document.category = updates.category;
+      if (updates.unit !== undefined) document.unit = updates.unit;
+      if (updates.lowStockThreshold !== undefined) {
+        document.lowStockThreshold = updates.lowStockThreshold;
+      }
+      if (updates.pricing !== undefined) document.pricing = updates.pricing;
+
+      const saved = await document.save({ session });
+      const availableAfter = saved.stockQuantity - saved.reservedQuantity;
+      if (
+        isLowStockTransition({
+          isAvailableBefore: before.isAvailable,
+          isAvailableAfter: saved.isAvailable,
+          availableBefore: before.available,
+          availableAfter,
+          lowStockThresholdBefore: before.lowStockThreshold,
+          lowStockThresholdAfter: saved.lowStockThreshold
+        })
+      ) {
+        await createLowStockAlertEvent(saved._id, session);
+      }
+      updatedDocument = saved;
+    });
+  } finally {
+    await session.endSession();
+  }
+  return updatedDocument;
 }
 
 export async function deactivateIngredient(

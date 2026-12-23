@@ -8,6 +8,10 @@ import {
 } from '../models/inventory-reservation.model.js';
 import type { ReservationStatus } from '../types/reservation.types.js';
 import { createInventoryTransaction } from './inventory-transaction.repository.js';
+import {
+  createLowStockAlertEvent,
+  isLowStockTransition
+} from '../services/low-stock-alert.js';
 
 export interface ReserveIngredientsInput {
   orderId: Types.ObjectId;
@@ -84,11 +88,12 @@ export async function reserveIngredients(
   if (input.ingredients.length === 0) {
     throw new AppError(400, 'At least one ingredient is required', 'RESERVATION_EMPTY');
   }
+  const transitionedIngredientIds = new Map<string, Types.ObjectId>();
   for (const line of input.ingredients) {
     if (!Number.isFinite(line.quantity) || line.quantity <= 0) {
       throw new AppError(400, 'Reservation quantities must be positive', 'INVALID_RESERVATION');
     }
-    const updated = await IngredientModel.findOneAndUpdate(
+    const before = await IngredientModel.findOneAndUpdate(
       {
         _id: line.ingredientId,
         isAvailable: true,
@@ -100,15 +105,31 @@ export async function reserveIngredients(
         }
       },
       { $inc: { reservedQuantity: line.quantity } },
-      { returnDocument: 'after', runValidators: true, session }
+      { returnDocument: 'before', runValidators: true, session }
     ).exec();
-    if (updated) {
-      if (updated.unit !== line.unit) {
+    if (before) {
+      if (before.unit !== line.unit) {
         throw new AppError(
           409,
           'Reservation unit does not match the ingredient unit',
           'RESERVATION_UNIT_MISMATCH'
         );
+      }
+      // Reserving reduces availableQuantity = stockQuantity - reservedQuantity by the reserved
+      // quantity, which can cross Normal -> Low.
+      const availableBefore = before.stockQuantity - before.reservedQuantity;
+      const availableAfter = availableBefore - line.quantity;
+      if (
+        isLowStockTransition({
+          isAvailableBefore: before.isAvailable,
+          isAvailableAfter: true,
+          availableBefore,
+          availableAfter,
+          lowStockThresholdBefore: before.lowStockThreshold,
+          lowStockThresholdAfter: before.lowStockThreshold
+        })
+      ) {
+        transitionedIngredientIds.set(line.ingredientId.toString(), line.ingredientId);
       }
       continue;
     }
@@ -133,6 +154,14 @@ export async function reserveIngredients(
     { session }
   );
   if (!reservation) throw new Error('Reservation creation returned no document');
+
+  // Low-stock events are written in the caller's transaction so reservation, balances, ledger,
+  // and outbox event commit or roll back together. Commit keeps availableQuantity unchanged
+  // and release only increases availability, so neither can trigger a Normal -> Low transition.
+  for (const ingredientId of transitionedIngredientIds.values()) {
+    await createLowStockAlertEvent(ingredientId, session);
+  }
+
   return { status: 'reserved', reservation };
 }
 
