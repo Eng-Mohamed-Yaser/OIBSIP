@@ -460,9 +460,9 @@ All admin routes use `authenticate` and the authenticated-user rate limiter. Per
 
 **Acceptance tests:** `apps/server/src/modules/catalog/catalog.integration.test.ts`, `apps/server/src/modules/catalog/product-bootstrap.integration.test.ts` (real MongoDB replica set only; no Redis usage), `apps/server/src/modules/catalog/services/catalog.service.test.ts`, `apps/server/src/modules/catalog/services/product-bootstrap.service.test.ts`, `apps/server/src/modules/catalog/services/pricing.test.ts`, and `apps/server/src/modules/catalog/validators/catalog.schemas.test.ts`.
 
-## 6.7 Ingredients & Inventory (FR-13; FR-14 deferred)
+## 6.7 Ingredients & Inventory (FR-13 implemented; FR-14 service/persistence layer implemented, HTTP contract pending)
 
-**Contract status:** Owner Approved and implemented (2026-12-22). The module is mounted at `/api/v1/admin/ingredients` and covers the seven endpoints below. FR-14 recipe-based deduction, order validation, reservations/releases, payment integration, low-stock notifications, dashboard statistics, ingredient reactivation, and frontend screens remain out of scope. Recipe management and activation are implemented separately under §6.8.
+**Contract status:** Owner Approved and implemented (2026-12-22). The module is mounted at `/api/v1/admin/ingredients` and covers the seven endpoints below. FR-14 recipe-based deduction, order validation, reservations/releases, and payment integration are implemented at the service/persistence layer without HTTP routes (see `docs/implementation/order-checkout-decision-register.md`; HTTP contracts and owner decisions pending); low-stock notifications, dashboard statistics, ingredient reactivation, and frontend screens remain out of scope. Recipe management and activation are implemented separately under §6.8.
 
 **Endpoints:**
 

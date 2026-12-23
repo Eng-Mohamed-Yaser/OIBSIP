@@ -217,6 +217,26 @@ centralized permission policies rather than hardcoded role checks throughout
 the application.
 
 ============================================================
+9. OWNER APPROVAL RESOLUTION (CURRENT AUTHORITY STATUS)
+============================================================
+
+Current authority status (owner-confirmed): Database Schema Groups 4-6 are
+APPROVED as the project's baseline:
+- Group 4: Orders & Payments (order lifecycle, payment state machine, webhook event schema).
+- Group 5: Inventory Operations (reservation lifecycle, inventory transaction types and idempotency).
+- Group 6: Notifications & Outbox Infrastructure (notification lifecycle, outbox event state/retry/retention policy).
+
+The project owner explicitly confirmed that Groups 4-6 are approved as the
+project's baseline and that the final statement below claiming these groups
+were not approved is outdated. That earlier statement is retained only as
+historical evidence of the original review gate; it is superseded and is not
+the current approval status. All six groups are approved (see Section 1 and
+Section 8 above, which remain consistent with this owner resolution).
+
+--- Original review record (historical, superseded) ---
+The following statement recorded the original review status before the
+subsequent explicit owner approval. It is preserved for historical evidence
+and does not represent the current authority status:
 
 The following are not approved by this validation document:
 - Group 4: order lifecycle, payment state machine, webhook event schema.
@@ -224,3 +244,7 @@ The following are not approved by this validation document:
 - Group 6: notification lifecycle, outbox event state/retry/retention policy.
 
 These groups require separate walkthroughs and explicit user approval.
+
+Resolution note: the separate walkthroughs and explicit owner approval
+required by the original review gate were subsequently completed, and the
+project owner explicitly approved Groups 4-6 as the project's baseline.

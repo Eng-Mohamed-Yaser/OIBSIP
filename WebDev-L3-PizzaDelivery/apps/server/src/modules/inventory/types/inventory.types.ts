@@ -12,8 +12,8 @@ export const INVENTORY_TRANSACTION_TYPES = [
   'correction'
 ] as const;
 
-// Transaction types produced by administrative stock adjustments in this module. Order deduction
-// and reservation release belong to the future order/inventory-deduction stage.
+// Transaction types produced by administrative stock adjustments. order_deduction and
+// reservation_release are written only by the transactional reservation commit/release path.
 export const MANUAL_ADJUSTMENT_TYPES = ['stock_in', 'manual_adjustment', 'correction'] as const;
 
 export const INVENTORY_LIST_DEFAULT_PAGE = 1;
